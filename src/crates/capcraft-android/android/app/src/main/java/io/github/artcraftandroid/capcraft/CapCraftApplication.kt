@@ -16,6 +16,12 @@ import kotlinx.coroutines.launch
 class CapCraftApplication : Application() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * Work that must outlive a screen: a ViewModel's last save, when it is being torn down. On the
+     * application, because a ViewModel's own scope is cancelled the moment `onCleared` returns.
+     */
+    val background: CoroutineScope get() = scope
+
     /** The engine, started once per process on a background thread. */
     val engine: Deferred<Result<Unit>> by lazy {
         scope.async {

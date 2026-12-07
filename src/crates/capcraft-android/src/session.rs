@@ -442,17 +442,25 @@ impl MobileSession {
     /// Opens the project in `path`.
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, MobileError> {
-        let info =
-            concat_host::projects::open(&path).unwrap_or_else(|_| concat_host::ProjectInfo {
-                path: path.clone(),
-                name: String::new(),
-                width: 1080,
-                height: 1920,
-                rate_num: 30,
-                rate_den: 1,
-                opened_at: 0,
-                canvas: [0, 0, 0, 255],
-            });
+        let info = match concat_host::projects::open(&path) {
+            Ok(info) => info,
+            // The folder's document cannot be read: refuse to open an empty
+            // project over it, and say what the recovery found. A project
+            // whose document is merely absent (created moments ago) does
+            // not fail here; it opens from the settings side of `Session`.
+            Err(detail) => {
+                let recovery = concat_host::projects::recover(
+                    std::path::Path::new(&path),
+                    Some(detail.clone()),
+                );
+                let found = match recovery.source.as_deref() {
+                    Some("last_good") => " A copy from the last good save can open it.",
+                    Some("interrupted_save") => " A save was interrupted; its document can be opened.",
+                    _ => " No recovery copy was found.",
+                };
+                return Err(MobileError::Failed(format!("{detail}.{found}")));
+            }
+        };
         let session = Session::open_info(&info)?;
         let names = crate::history::Names::new(&session);
         let mut state = State {
@@ -1175,8 +1183,18 @@ impl MobileSession {
             Motion::Scrubbing => 0,
         };
         if ahead > 0 {
+            // On the shared prefetcher rather than a thread of its own: this runs once per
+            // frame asked for - every frame while playing - and a fresh OS thread each time
+            // costs a stack and a scheduling hop on the thread that is drawing. The lane is
+            // the one playback already uses, so frames ahead of the playhead keep their
+            // priority over filmstrips and waveforms.
             let monitor = context.monitor.clone();
-            std::thread::spawn(move || monitor.prefetch(clips, &settings, spec, ahead));
+            // `submit` keeps the job until it runs, so it needs its own copy: `settings` is
+            // owned by this call and the closure must be `'static`.
+            let settings = settings.clone();
+            concat_host::scheduler().submit(concat_media::Priority::Playback, move || {
+                monitor.prefetch(clips, &settings, spec, ahead);
+            });
         }
         Ok(Picture {
             width,

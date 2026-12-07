@@ -85,6 +85,10 @@ pub fn create_project(
         canvas: [0, 0, 0, 255],
     };
     let mut session = Session::open(&folder.to_string_lossy(), settings)?;
+    // A real (empty) document, not the settings-only stub `create` writes:
+    // a project is only ever deleted as empty when its document says it is,
+    // and an import that fails or is abandoned before its first edit must
+    // not take the project with it.
     session.save(None)?;
     summary(&folder)
 }
@@ -158,6 +162,51 @@ pub fn delete_project(path: String) -> Result<(), MobileError> {
     let folder = inside_library(&path).or_else(|_| inside_trash(&path))?;
     std::fs::remove_dir_all(&folder)
         .map_err(|error| MobileError::Failed(format!("could not delete the project: {error}")))
+}
+
+/// What can still be opened when a project's own document cannot be read:
+/// the copy the last good save left, or an interrupted save's whole
+/// document. The project folder is not changed by asking - only by
+/// [`recover_project_now`], which the user asks for.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ProjectRecovery {
+    /// True when something was found.
+    pub found: bool,
+    /// Where it was found: `last_good` or `interrupted_save`.
+    pub source: Option<String>,
+    /// What is wrong with the document in place, for the notice.
+    pub problem: Option<String>,
+}
+
+/// Looks for a recovery copy of a project whose document will not open.
+#[uniffi::export]
+pub fn recover_project(path: String) -> Result<ProjectRecovery, MobileError> {
+    let folder = inside_library(&path)?;
+    let problem = projects::read_document_checked(&path).err().map(|error| error.detail);
+    let recovery = projects::recover(&folder, problem.clone());
+    Ok(ProjectRecovery {
+        found: recovery.document.is_some(),
+        source: recovery.source.filter(|source| source != "manifest"),
+        problem,
+    })
+}
+
+/// Writes a project's recovery copy back as its document. The copy opened
+/// cleanly when it was made, so this is what makes the project read again.
+#[uniffi::export]
+pub fn recover_project_now(path: String) -> Result<(), MobileError> {
+    let folder = inside_library(&path)?;
+    let recovery = projects::recover(&folder, None);
+    let document = recovery
+        .document
+        .ok_or_else(|| MobileError::Failed("There is no recovery copy to restore.".to_owned()))?;
+    if recovery.source.as_deref() == Some("manifest") {
+        return Err(MobileError::Failed(
+            "This project already opens; there is nothing to restore.".to_owned(),
+        ));
+    }
+    projects::restore(&folder, &document)?;
+    Ok(())
 }
 
 /// How long a project stays in the trash before it goes for good.

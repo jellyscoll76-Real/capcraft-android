@@ -69,9 +69,11 @@ import io.github.artcraftandroid.capcraft.ui.editor.EditorViewModel
 import io.github.artcraftandroid.capcraft.ui.editor.exportKbps
 import io.github.artcraftandroid.capcraft.ui.editor.exportResolutionOf
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -80,7 +82,7 @@ import kotlinx.coroutines.withContext
 
 private sealed interface Stage {
     data class Running(val fraction: Float) : Stage
-    data class Done(val uri: Uri?) : Stage
+    data class Done(val uri: Uri, val bytes: Long? = null) : Stage
     data class Failed(val message: String) : Stage
 }
 
@@ -97,6 +99,9 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
     var progress by remember { mutableFloatStateOf(0f) }
     // a new try after a failure starts the export again
     var attempt by remember { mutableIntStateOf(0) }
+    // A render that finished but could not be published: its file is intact, so trying again
+    // publishes it rather than making the whole timeline over.
+    var lastRendered by remember { mutableStateOf<String?>(null) }
     // the notification an export in the background shows its progress in; asked for once
     val notify = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -118,6 +123,16 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
         }
         val s = vm.session ?: return@LaunchedEffect
         val t = vm.timeline ?: return@LaunchedEffect
+        val reuse = lastRendered?.let { File(it) }?.takeIf { it.isFile && it.length() > 0 }
+        if (reuse != null && !vm.exportPhoto) {
+            // The file from the attempt before this one is whole: publish it as it is.
+            val done = withContext(Dispatchers.IO) {
+                if (vm.exportGif) publishGif(context.applicationContext, reuse) else publish(context.applicationContext, reuse)
+            }
+            lastRendered = null
+            stage = if (done != null) Stage.Done(done) else Stage.Failed("The finished video is still on this phone, but the gallery refused it again. Free some space and try once more.")
+            return@LaunchedEffect
+        }
         if (vm.exportPhoto) {
             // a photo: the frame under the playhead at the chosen size, saved straight to Pictures
             val size = exportSize(t.width, t.height, exportResolutionOf(vm).toUInt())
@@ -153,9 +168,23 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
 
             override fun onDone(path: String) {
                 scope.launch {
-                    val uri = withContext(Dispatchers.IO) { if (gif) publishGif(appContext, File(path)) else publish(appContext, File(path)) }
-                    ExportService.finish(appContext, if (gif) "Saved to Pictures" else "Saved to your device")
-                    stage = Stage.Done(uri)
+                    // The size is read off the file the engine wrote, before publishing moves or
+                    // removes it: what the screen says was saved is what the render weighs.
+                    val rendered = withContext(Dispatchers.IO) { File(path).length().takeIf { it > 0 } }
+                    val uri = withContext(Dispatchers.IO) {
+                        val file = File(path)
+                        if (gif) publishGif(appContext, file) else publish(appContext, file)
+                    }
+                    if (uri == null) {
+                        // The render is intact and the file is still on the phone: publish it again
+                        // rather than render the whole timeline a second time. The file is kept.
+                        lastRendered = path
+                        ExportService.finish(appContext, "Export failed")
+                        stage = Stage.Failed("The video was made, but could not be added to your gallery. Check the phone's free space, then try again - the video does not need making again.")
+                    } else {
+                        ExportService.finish(appContext, if (gif) "Saved to Pictures" else "Saved to your device")
+                        stage = Stage.Done(uri, rendered)
+                    }
                 }
             }
 
@@ -229,7 +258,7 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 val st = stage
-                if (st is Stage.Done && st.uri != null && !vm.exportGif && !vm.exportPhoto) {
+                if (st is Stage.Done && !vm.exportGif && !vm.exportPhoto) {
                     // the finished video, playing quietly in place of the cover
                     androidx.compose.ui.viewinterop.AndroidView(
                         factory = { ctx ->
@@ -278,10 +307,14 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
                         Spacer(Modifier.width(6.dp))
                         Text(if (vm.exportGif || vm.exportPhoto) "Saved to Pictures" else "Saved to your device", style = Type.BodyStrong.copy(fontSize = 16.sp))
                     }
+                    st.bytes?.takeIf { it > 0 }?.let { bytes ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(sizeLabel(bytes), style = Type.Small.copy(fontSize = 12.sp))
+                    }
                     Spacer(Modifier.height(26.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(36.dp)) {
-                        ShareTarget(LucideIcons.Share2, "Share") { st.uri?.let { share(context, it) } }
-                        ShareTarget(LucideIcons.ExternalLink, "Open") { st.uri?.let { open(context, it, vm.exportGif, vm.exportPhoto) } }
+                        ShareTarget(LucideIcons.Share2, "Share") { share(context, st.uri) }
+                        ShareTarget(LucideIcons.ExternalLink, "Open") { open(context, st.uri, vm.exportGif, vm.exportPhoto) }
                     }
                 }
                 is Stage.Failed -> {
@@ -308,6 +341,14 @@ fun ExportScreen(vm: EditorViewModel, onClose: () -> Unit, onHome: () -> Unit) {
     }
 }
 
+/** A file's size as people read it: "3.4 MB", "812 KB". */
+private fun sizeLabel(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> String.format(Locale.US, "%.1f GB", bytes / 1_000_000_000.0)
+    bytes >= 1_000_000 -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+    bytes >= 1_000 -> "${bytes / 1_000} KB"
+    else -> "$bytes bytes"
+}
+
 /** One way to send the finished video on: a round button and its name under it. */
 @Composable
 private fun ShareTarget(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
@@ -330,8 +371,37 @@ private fun open(context: Context, uri: Uri, gif: Boolean, photo: Boolean = fals
     }
 }
 
+/** Writes an item to MediaStore, publishing it only after its bytes and pending flag are checked. */
+private fun writeMediaStoreItem(
+    context: Context,
+    collection: Uri,
+    values: ContentValues,
+    write: (OutputStream) -> Unit,
+): Uri? {
+    val resolver = context.contentResolver
+    var inserted: Uri? = null
+    try {
+        val uri = resolver.insert(collection, values) ?: return null
+        inserted = uri
+        val output = resolver.openOutputStream(uri, "w")
+            ?: error("MediaStore did not provide an output stream.")
+        output.use(write)
+        val published = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+        check(resolver.update(uri, published, null, null) > 0) {
+            "MediaStore did not publish the completed file."
+        }
+        return uri
+    } catch (cancelled: CancellationException) {
+        inserted?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
+        throw cancelled
+    } catch (_: Exception) {
+        inserted?.let { uri -> runCatching { resolver.delete(uri, null, null) } }
+        return null
+    }
+}
+
 /** Saves a still as a JPEG in Pictures/CapCraft. */
-private fun publishPhoto(context: Context, picture: Bitmap): Uri? = runCatching {
+private fun publishPhoto(context: Context, picture: Bitmap): Uri? {
     val name = "CapCraft_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -339,53 +409,40 @@ private fun publishPhoto(context: Context, picture: Bitmap): Uri? = runCatching 
         put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CapCraft")
         put(MediaStore.Images.Media.IS_PENDING, 1)
     }
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-        ?: return@runCatching null
-    resolver.openOutputStream(uri)?.use { out -> picture.compress(Bitmap.CompressFormat.JPEG, 95, out) }
-    values.clear()
-    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-    resolver.update(uri, values, null, null)
-    uri
-}.getOrNull()
+    return writeMediaStoreItem(context, MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) { out ->
+        check(picture.compress(Bitmap.CompressFormat.JPEG, 95, out)) { "The photo could not be encoded." }
+    }
+}
 
-/** Copies a finished GIF into Pictures/CapCraft and deletes the cache copy. */
-private fun publishGif(context: Context, file: File): Uri? = runCatching {
+/** Copies a finished GIF into Pictures/CapCraft and deletes the cache copy after success. */
+private fun publishGif(context: Context, file: File): Uri? {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/gif")
         put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/CapCraft")
         put(MediaStore.Images.Media.IS_PENDING, 1)
     }
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-        ?: return@runCatching null
-    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
-    values.clear()
-    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-    resolver.update(uri, values, null, null)
-    file.delete()
-    uri
-}.getOrNull()
+    val uri = writeMediaStoreItem(context, MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) { out ->
+        file.inputStream().use { it.copyTo(out, 1 shl 16) }
+    } ?: return null
+    runCatching { file.delete() }
+    return uri
+}
 
-/** Copies the finished file into Movies/CapCraft and deletes the cache copy. */
-private fun publish(context: Context, file: File): Uri? = runCatching {
+/** Copies the finished file into Movies/CapCraft and deletes the cache copy after success. */
+private fun publish(context: Context, file: File): Uri? {
     val values = ContentValues().apply {
         put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
         put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
         put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/CapCraft")
         put(MediaStore.Video.Media.IS_PENDING, 1)
     }
-    val resolver = context.contentResolver
-    val uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-        ?: return@runCatching null
-    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 16) } }
-    values.clear()
-    values.put(MediaStore.Video.Media.IS_PENDING, 0)
-    resolver.update(uri, values, null, null)
-    file.delete()
-    uri
-}.getOrNull()
+    val uri = writeMediaStoreItem(context, MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) { out ->
+        file.inputStream().use { it.copyTo(out, 1 shl 16) }
+    } ?: return null
+    runCatching { file.delete() }
+    return uri
+}
 
 private fun share(context: Context, uri: Uri) {
     val send = Intent(Intent.ACTION_SEND).apply {

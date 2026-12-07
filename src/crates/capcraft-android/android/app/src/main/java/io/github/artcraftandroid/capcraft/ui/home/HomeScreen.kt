@@ -78,6 +78,9 @@ import io.github.artcraftandroid.capcraft.core.restoreProject
 import io.github.artcraftandroid.capcraft.core.trashProject
 import io.github.artcraftandroid.capcraft.core.duplicateProject
 import io.github.artcraftandroid.capcraft.core.listProjects
+import io.github.artcraftandroid.capcraft.core.ProjectRecovery
+import io.github.artcraftandroid.capcraft.core.recoverProject
+import io.github.artcraftandroid.capcraft.core.recoverProjectNow
 import io.github.artcraftandroid.capcraft.core.renameProject
 import io.github.artcraftandroid.capcraft.engine.Threads
 import io.github.artcraftandroid.capcraft.engine.clock
@@ -241,10 +244,21 @@ fun HomeScreen(
     // the Projects tab, however it is reached, takes the mark of the project just edited off
     LaunchedEffect(tab) { if (tab == 1) JustEdited.path = null }
 
+    // A project whose document will not read is not opened (the engine refuses an empty project
+    // over it); what can be recovered is offered instead.
+    var recovering by remember { mutableStateOf<Pair<String, ProjectRecovery>?>(null) }
+
     // a project opened here is the one the Projects tab shows on coming back
     fun edit(path: String, incoming: List<Uri>, then: String?) {
-        JustEdited.path = path
-        open(path, incoming, then)
+        scope.launch {
+            val recovery = withContext(Threads.commands) { runCatching { recoverProject(path) }.getOrNull() }
+            if (recovery != null && recovery.problem != null) {
+                recovering = path to recovery
+            } else {
+                JustEdited.path = path
+                open(path, incoming, then)
+            }
+        }
     }
 
     LaunchedEffect(refresh) {
@@ -488,6 +502,41 @@ fun HomeScreen(
                     runCatching { withContext(Threads.commands) { trashProject(p.path) } }
                         .onSuccess { message = "Moved to the Trash" }
                         .onFailure { message = it.userMessage }
+                    refresh++
+                }
+            }
+        }
+        recovering?.let { recovered ->
+            val path = recovered.first
+            val recovery = recovered.second
+            HomeConfirm(
+                text = if (recovery.found) {
+                    "This project's document could not be read. " +
+                        (if (recovery.source == "interrupted_save") "A save was interrupted and its document was found. " else "A copy from the last good save was found. ") +
+                        "Open that copy? The damaged document stays on disk either way."
+                } else {
+                    "This project's document could not be read, and no recovery copy was found. The media in its folder is untouched."
+                },
+                confirm = if (recovery.found) "Recover" else "Close",
+                onDismiss = { recovering = null },
+            ) {
+                val target = path
+                recovering = null
+                scope.launch {
+                    var opened = false
+                    if (recovery.found) {
+                        val restored = withContext(Threads.commands) { runCatching { recoverProjectNow(target) } }
+                        if (restored.isSuccess) {
+                            message = "Recovered from the last good save"
+                            opened = true
+                        } else {
+                            message = restored.exceptionOrNull()?.userMessage
+                        }
+                    }
+                    if (opened) {
+                        JustEdited.path = target
+                        open(target, emptyList(), null)
+                    }
                     refresh++
                 }
             }
@@ -1167,6 +1216,7 @@ private fun LicencesScreen(onBack: () -> Unit) {
         "THIRD_PARTY_NOTICES.md" to "Engine third-party notices",
         "LICENSE-lucide.txt" to "Lucide icons",
         "LICENSE-material-symbols.txt" to "Material Symbols",
+        "LICENSE-GPL-3.0.txt" to "GNU General Public License v3 (RVM model)",
     )
     var open by remember { mutableStateOf<String?>(null) }
     Page(files.firstOrNull { it.first == open }?.second ?: "Licences", onBack = { if (open != null) open = null else onBack() }) {

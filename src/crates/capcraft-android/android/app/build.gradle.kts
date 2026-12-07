@@ -1,3 +1,4 @@
+import com.android.build.api.artifact.SingleArtifact
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -57,7 +58,7 @@ val cargoExecutable: String = run {
     providers.environmentVariable("CARGO").orNull ?: if (rustup.isFile) rustup.absolutePath else exe
 }
 
-/** Where sherpa-onnx's runtime libraries for arm64 are (src/scripts/sherpa-mobile.sh). */
+/** Where sherpa-onnx's runtime libraries for the selected ABI are (src/scripts/sherpa-mobile.sh). */
 val sherpaLibDir: String =
     providers.environmentVariable("SHERPA_ONNX_LIB_DIR").orNull
         ?: File(cargoWorkspaceDir, "vendor/sherpa-onnx/jniLibs/arm64-v8a").absolutePath
@@ -79,7 +80,13 @@ abstract class CargoNdkBuild : DefaultTask() {
         val out = outputDir.get().asFile.absolutePath
         // Reproducible: the library mustn't hold the paths it was built in.
         val cargoHome = System.getenv("CARGO_HOME")?.takeIf { it.isNotBlank() } ?: File(System.getProperty("user.home"), ".cargo").absolutePath
+        // Page size and path remapping. 16 KB pages are not cosmetic: a phone whose kernel
+        // uses them refuses to load a library aligned to 4 KB, and setting CARGO_ENCODED_RUSTFLAGS
+        // here *replaces* whatever RUSTFLAGS mobile-env.sh exported, so the flag must be carried
+        // over or the APK is unloadable on those devices (v0.2.8 shipped exactly that).
         val remap = listOf(
+            "-C",
+            "link-arg=-Wl,-z,max-page-size=16384",
             "--remap-path-prefix=${File(workspaceDir.get()).absolutePath}=/capcraft",
             "--remap-path-prefix=$cargoHome=/cargo",
         )
@@ -96,11 +103,35 @@ abstract class CargoNdkBuild : DefaultTask() {
         // and the runtime libraries sherpa-onnx needs (its C API, ONNX Runtime, libc++).
         val keep = setOf("libcapcraft_android.so")
         File(out).walk().filter { it.isFile && it.name !in keep }.forEach { it.delete() }
+        // The runtime libraries: sherpa-onnx's C API, ONNX Runtime and libc++_shared. Speech and
+        // voice enhancement are silently absent without them, so a build that cannot ship them
+        // stops here rather than producing an APK that installs and then fails at the first tap.
         val runtime = File(runtimeLibs.get())
-        if (runtime.isDirectory && "arm64-v8a" in abis.get()) {
-            runtime.listFiles { f -> f.extension == "so" }.orEmpty().forEach { lib ->
-                lib.copyTo(File(out, "arm64-v8a/${lib.name}"), overwrite = true)
+        check(runtime.isDirectory) {
+            "No sherpa-onnx runtime at ${runtime.path}: run src/scripts/sherpa-mobile.sh for the target " +
+                "(SHERPA_ONNX_LIB_DIR names the ABI folder it writes)"
+        }
+        // mobile-env.sh selects one sherpa folder per build target; its name is the Android ABI it
+        // holds libraries for. A folder named for an ABI this build does not target would ship the
+        // wrong machine code beside the engine - which is why the check comes before the copy.
+        val abi = runtime.name
+        check(abi in abis.get()) {
+            "SHERPA_ONNX_LIB_DIR points at ABI '$abi', not one of capcraft.abis ${abis.get()}"
+        }
+        val libs = runtime.listFiles { f -> f.extension == "so" }.orEmpty().filter { it.isFile }
+        check(libs.any { it.name.startsWith("libsherpa-onnx-c-api") }) {
+            "No libsherpa-onnx-c-api.so in ${runtime.path}: the sherpa-onnx runtime is incomplete"
+        }
+        libs.forEach { lib -> lib.copyTo(File(out, "$abi/${lib.name}"), overwrite = true) }
+        // And what was copied is checked: every ABI cargo built for has the engine, and any ABI
+        // that has runtime libraries has the full set beside it.
+        for (target in abis.get()) {
+            check(File(out, "$target/libcapcraft_android.so").isFile) {
+                "cargo built no libcapcraft_android.so for $target"
             }
+        }
+        check(File(out, "$abi/libc++_shared.so").isFile) {
+            "libc++_shared.so is missing from ${runtime.path}: sherpa-mobile.sh copies it beside the runtime"
         }
     }
 }
@@ -247,6 +278,42 @@ abstract class LucideIconsTask : DefaultTask() {
     }
 }
 
+/**
+ * Checks a built APK actually carries what the app needs at run time: the engine library and the
+ * sherpa-onnx runtime (`libsherpa-onnx-c-api.so`, ONNX Runtime, libc++_shared) in every ABI the
+ * build targets. An APK that installs and then fails at the first speech tap is the failure this
+ * exists to make impossible to publish quietly.
+ */
+abstract class VerifyApk : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val apk: RegularFileProperty
+    @get:Input abstract val abis: ListProperty<String>
+
+    @TaskAction
+    fun verify() {
+        val file = apk.get().asFile
+        check(file.isFile) { "no APK at ${file.path}" }
+        val entries = java.util.zip.ZipFile(file).use { zip ->
+            zip.entries().asSequence().map { it.name }.toList()
+        }
+        val missing = mutableListOf<String>()
+        for (abi in abis.get()) {
+            val required = listOf(
+                "libcapcraft_android.so",
+                "libsherpa-onnx-c-api.so",
+                "libc++_shared.so",
+            )
+            for (name in required) {
+                if ("lib/$abi/$name" !in entries) missing += "lib/$abi/$name"
+            }
+        }
+        check(missing.isEmpty()) {
+            "${file.name} is missing ${missing.size} native librar${if (missing.size == 1) "y" else "ies"}: " +
+                missing.joinToString(", ") + " (has: " + entries.filter { it.startsWith("lib/") }.sorted().joinToString(", ") + ")"
+        }
+        logger.lifecycle("APK verified: ${file.name}, ${entries.count { it.startsWith("lib/") }} native libraries for ${abis.get()}")
+    }
+}
+
 android {
     namespace = "io.github.artcraftandroid.capcraft"
     compileSdk = 37
@@ -339,6 +406,9 @@ androidComponents {
                 File(crateDir, "NOTICE.md"),
                 File(crateDir, "assets/icons/LICENSE-lucide.txt"),
                 File(crateDir, "assets/icons-material/LICENSE-material-symbols.txt"),
+                // The terms the downloaded person-matte model comes under, which the app's own
+                // notices name: a redistribution has to carry them.
+                File(crateDir, "assets/LICENSE-GPL-3.0.txt"),
             )
             targets.set(
                 mapOf(
@@ -347,6 +417,7 @@ androidComponents {
                     "NOTICE.md" to "licences/NOTICE.md",
                     "LICENSE-lucide.txt" to "licences/LICENSE-lucide.txt",
                     "LICENSE-material-symbols.txt" to "licences/LICENSE-material-symbols.txt",
+                    "LICENSE-GPL-3.0.txt" to "licences/LICENSE-GPL-3.0.txt",
                 ),
             )
         }
@@ -355,6 +426,26 @@ androidComponents {
         variant.sources.java?.addGeneratedSourceDirectory(materialIcons, MaterialIconsTask::outputDir)
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoBuild, CargoNdkBuild::outputDir)
         variant.sources.java?.addGeneratedSourceDirectory(bindgen, UniffiBindgen::outputDir)
+        // Every APK this project produces is checked for its native libraries before it is called
+        // built: `assembleDebug` and `assembleRelease` both end with this task.
+        val verifyApk = tasks.register<VerifyApk>("verify${name}Apk") {
+            group = "verification"
+            description = "Checks ${name} APK carries the engine and sherpa-onnx libraries for $rustAbis"
+            apk.set(variant.artifacts.get(SingleArtifact.APK))
+            abis.set(rustAbis)
+        }
+        tasks.matching { it.name == "assemble$name" }.configureEach {
+            finalizedBy(verifyApk)
+        }
+        // The app's unit tests, where the save-state and close rules are tested: they do not need
+        // a device, and `check` (which CI runs) must include them.
+        if (name == "Debug") {
+            tasks.register("persistenceTests$name") {
+                group = "verification"
+                description = "Runs the app's unit tests (save state, close rules)"
+                dependsOn("testDebugUnitTest")
+            }
+        }
     }
 }
 

@@ -155,7 +155,20 @@ CapCraft for Android is in beta.
   scripts/sherpa-mobile.sh aarch64-linux-android
   eval "$(scripts/mobile-env.sh aarch64-linux-android)"
   ```
-* then enter `src/crates/capcraft-android/android` and run `./gradlew assembleRelease`.
+* then enter `src/crates/capcraft-android/android` and run `./gradlew assembleDebug` (or `assembleRelease`).
+
+Every build ends with `verifyDebugApk` / `verifyReleaseApk`, which fails if the APK is missing
+the engine library or the sherpa-onnx runtime for the ABI being built — see
+[`docs/BUILD.md`](docs/BUILD.md) for the full build, test and troubleshooting notes.
+
+Continuous integration builds an installable arm64 debug APK on every push
+(`.github/workflows/build.yml`) and keeps it as a downloadable artifact.
+
+The persistence code can be tested without an Android SDK, and without crates.io or Maven
+Central: `scripts/setup-offline-tests.sh` builds the toolchains, then `scripts/projects-tests.sh`
+and `scripts/kotlin-tests.sh` run the Rust and Kotlin suites. See
+[`docs/BUILD.md`](docs/BUILD.md) and [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md), which
+records what save costs were measured and what still needs a real device.
 
 Build time dependencies:
 

@@ -1,0 +1,158 @@
+# Continuous build: every push and pull request builds the arm64 debug APK and keeps it as a
+# downloadable artifact, so an installable APK exists at any point in development - not only at
+# milestones. It also runs the tests the release pipeline never did:
+#
+#   * the engine's Rust tests (`cargo test --workspace`), which cover the project save,
+#     the recovery copy and the export pipeline;
+#   * the app's Kotlin unit tests (`./gradlew testDebugUnitTest`), which cover the save-state
+#     rules and the close/deletion decision;
+#   * the native-library check the build itself runs (`verifyDebugApk`), so an APK that would
+#     install and then fail at the first speech tap is not uploaded.
+#
+# The build needs FFmpeg and the sherpa-onnx runtime for the phone; both are fetched or built
+# exactly as `release.yml` does, and both are cached, so the second run onwards is quick.
+name: Build
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same branch cancels the older build: only the latest APK matters.
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  GGML_NATIVE: "OFF"
+  NDK_VERSION: 29.0.14206865
+
+jobs:
+  test:
+    name: Rust and Kotlin tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+
+      - name: Install Rust
+        working-directory: src
+        run: rustup toolchain install
+
+      # The engine's own tests: save ordering, the last-good copy, recovery, export chains.
+      # FFmpeg is absent, so the tests that need a real encoder skip themselves; everything
+      # that is pure logic - the persistence rules above all - runs here.
+      - name: Engine tests
+        working-directory: src
+        run: cargo test --workspace --no-fail-fast
+        env:
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+      # The same tests as `cargo test -p concat-host`, without needing crates.io: useful when
+      # the engine's dependency resolution is what is broken.
+      - name: The app's own persistence tests
+        run: |
+          eval "$(src/scripts/setup-offline-tests.sh /tmp/verify)"
+
+          src/scripts/projects-tests.sh
+
+      - name: The app's unit tests (save state, close rules)
+        run: |
+          src/scripts/sherpa-mobile.sh aarch64-linux-android
+          cd src
+          eval "$(scripts/mobile-env.sh aarch64-linux-android)"
+          cd crates/capcraft-android/android
+          # The real Gradle classpath. scripts/kotlin-tests.sh runs the same tests without
+          # Maven, for environments where this cannot resolve.
+          ./gradlew testDebugUnitTest --no-daemon
+
+  apk:
+    name: arm64 debug APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+
+      - name: Install Rust
+        working-directory: src
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-linux-android
+
+      - name: Install cargo-ndk and the Android NDK
+        run: |
+          cargo install cargo-ndk --version 4.1.2 --locked
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
+
+      - name: FFmpeg for Android (cached)
+        id: ffmpeg
+        uses: actions/cache/restore@v5
+        with:
+          path: src/vendor/ffmpeg/aarch64-linux-android
+          key: ffmpeg-aarch64-linux-android-${{ env.NDK_VERSION }}-${{ hashFiles('src/scripts/ffmpeg-mobile.sh') }}
+      - name: FFmpeg for Android
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: src/scripts/ffmpeg-mobile.sh aarch64-linux-android
+      - name: FFmpeg for Android (save)
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: src/vendor/ffmpeg/aarch64-linux-android
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+
+      - name: sherpa-onnx for Android
+        run: src/scripts/sherpa-mobile.sh aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src
+          key: build-android
+
+      - name: Build the debug APK
+        run: |
+          cd src
+          eval "$(scripts/mobile-env.sh aarch64-linux-android)"
+          cd crates/capcraft-android/android
+          # verifyDebugApk is finalised onto assembleDebug: the build fails if the engine or
+          # the sherpa runtime is missing from the APK.
+          ./gradlew assembleDebug "-Pcapcraft.abis=arm64-v8a" --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp app/build/outputs/apk/debug/app-debug.apk \
+             "$GITHUB_WORKSPACE/dist/capcraft-${GITHUB_SHA::7}-arm64-debug.apk"
+
+      - name: The APK's native libraries
+        run: |
+          echo "### Native libraries" >>"$GITHUB_STEP_SUMMARY"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+          unzip -l dist/*.apk | grep 'lib/arm64-v8a' | awk '{print $4}' >>"$GITHUB_STEP_SUMMARY"
+          echo '```' >>"$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: capcraft-arm64-debug-${{ github.sha }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30

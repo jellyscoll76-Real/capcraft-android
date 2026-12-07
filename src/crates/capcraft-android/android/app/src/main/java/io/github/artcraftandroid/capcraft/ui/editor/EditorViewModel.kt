@@ -22,6 +22,7 @@ import io.github.artcraftandroid.capcraft.core.play
 import io.github.artcraftandroid.capcraft.core.positionUs
 import io.github.artcraftandroid.capcraft.core.seek
 import io.github.artcraftandroid.capcraft.core.still
+import io.github.artcraftandroid.capcraft.CapCraftApplication
 import io.github.artcraftandroid.capcraft.engine.Media
 import io.github.artcraftandroid.capcraft.engine.Threads
 import io.github.artcraftandroid.capcraft.engine.toBitmap
@@ -114,8 +115,52 @@ private const val LINKAGE_KEY = "linkage"
 /** Where the timeline keeps its linkage note (the bridge's `LINKAGE`). */
 private const val LINKAGE_EXTRA = "capcraftLinkage"
 
+/** How long after a change the project is written. */
+private const val SAVE_DEBOUNCE_MS = 800L
+
 /** The file in a project's folder that marks it a photo project. */
 const val PHOTO_MARK = "photo.txt"
+
+/**
+ * How the project's last write went. Everything the user does is saved by [EditorViewModel] within
+ * a second; this is how the app says so, and says when it could not. A save that failed is never
+ * silent: the state carries the reason, and the editor shows it until the next save succeeds.
+ */
+/**
+ * What closing the editor should do with the project, decided from state alone so it can be
+ * tested without a device. The rule that matters: **a project is never deleted after a failed
+ * save** - the whole point of surfacing the failure is that the data may still be recoverable.
+ */
+enum class CloseAction {
+    /** Write the project, as closing normally does. */
+    Save,
+
+    /** Move it to the Trash: it had nothing on it. */
+    Trash,
+
+    /** Change nothing: the last save failed, so the document may be the only copy left. */
+    Keep,
+    ;
+
+    companion object {
+        fun of(empty: Boolean, lastSaveFailed: Boolean): CloseAction = when {
+            lastSaveFailed -> Keep
+            empty -> Trash
+            else -> Save
+        }
+    }
+}
+
+sealed interface SaveState {
+    /** Never saved yet, or nothing changed since the last write. */
+    data object Idle : SaveState
+    /** A change is waiting for its debounce, or the write is running. */
+    data object Saving : SaveState
+    /** The last write reached the disk. */
+    data class Saved(val atMs: Long) : SaveState
+    /** The last write failed; [detail] is what the engine said, [atMs] when. */
+    data class Failed(val detail: String, val atMs: Long) : SaveState
+}
 
 class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app) {
     var session: MobileSession? by mutableStateOf(null)
@@ -169,6 +214,13 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     @Volatile var lastFrame: android.graphics.Bitmap? = null
 
     private var saveJob: Job? = null
+
+    /** How the last write went, for the editor to show. */
+    var saveState: SaveState by mutableStateOf(SaveState.Idle)
+        private set
+
+    /** The project has unsaved changes that could not be written: the close button warns first. */
+    val saveFailed: Boolean get() = saveState is SaveState.Failed
 
     fun open(incoming: List<Uri>, then: String? = null) {
         if (session != null) return
@@ -956,40 +1008,90 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
         message = error.userMessage
     }
 
+    /**
+     * Writes the project after a moment's quiet, and says how it went.
+     *
+     * The write used to be `runCatching { session?.save() }` and its result dropped: a full disk
+     * or a read-only folder lost every edit since the last good save with nothing said. A failure
+     * is now a state the editor shows, kept until a later save succeeds.
+     */
     private fun scheduleSave() {
         saveJob?.cancel()
+        if (session == null) return
+        saveState = SaveState.Saving
         saveJob = viewModelScope.launch {
-            delay(800)
-            withContext(Threads.commands) { runCatching { session?.save() } }
+            delay(SAVE_DEBOUNCE_MS)
+            write()
         }
     }
 
-    /** Writes the project now. */
-    suspend fun saveNow() {
-        saveJob?.cancel()
-        withContext(Threads.commands) { runCatching { session?.save() } }
+    /** One write, off the main thread, recorded in [saveState]. */
+    private suspend fun write(): Boolean {
+        val s = session ?: return true
+        val result = withContext(Threads.commands) { runCatching { s.save() } }
+        val now = System.currentTimeMillis()
+        return result.fold(
+            onSuccess = {
+                saveState = SaveState.Saved(now)
+                true
+            },
+            onFailure = { error ->
+                android.util.Log.w("CapCraft", "the project could not be saved", error)
+                saveState = SaveState.Failed(error.userMessage, now)
+                false
+            },
+        )
     }
 
-    /** Saves now and lets the player go; a project left with nothing on it is deleted. */
+    /** Writes the project now, and says whether it reached the disk. */
+    suspend fun saveNow(): Boolean {
+        saveJob?.cancel()
+        return write()
+    }
+
+    /**
+     * Saves now and lets the player go; a project left with nothing on it is deleted.
+     *
+     * A project is only ever deleted as empty when its document says so, and a project whose
+     * save failed is never deleted whatever it holds: the failure is shown, and leaving is the
+     * user's call.
+     */
     suspend fun close() {
         saveJob?.cancel()
         val empty = timeline?.rows?.all { it.clips.isEmpty() } ?: false
-        withContext(Threads.commands) {
+        val saved = withContext(Threads.commands) {
             runCatching { pause() }
             runCatching { clearPlayback() }
-            if (empty) {
-                runCatching { io.github.artcraftandroid.capcraft.core.deleteProject(path) }
-            } else {
-                runCatching { session?.save() }
+            when (CloseAction.of(empty = empty, lastSaveFailed = saveState is SaveState.Failed)) {
+                // Nothing on it: moved to the Trash (recoverable for 30 days) rather than deleted
+                // outright, so a project emptied by accident can come back.
+                CloseAction.Trash -> runCatching { io.github.artcraftandroid.capcraft.core.trashProject(path) }.isSuccess
+                // A failed save is never followed by a move or a delete: the edits may still be
+                // worth keeping, and the user is told so before leaving.
+                CloseAction.Keep -> false
+                CloseAction.Save -> runCatching { session?.save() }.isSuccess
             }
         }
+        if (!saved) saveState = SaveState.Failed("The project could not be saved. It is still on this phone, unchanged since the last save.", System.currentTimeMillis())
     }
 
+    /**
+     * The ViewModel is going. Nothing here may touch the disk: this runs on the main thread during
+     * teardown, where a slow write is an ANR, so the session is handed to an application-scoped
+     * coroutine that finishes the write and then frees it.
+     */
     override fun onCleared() {
         super.onCleared()
-        runCatching { session?.save() }
-        runCatching { clearPlayback() }
-        session?.destroy()
+        saveJob?.cancel()
+        val s = session ?: return
+        session = null
+        // The app's scope, not this one: viewModelScope is cancelled the moment onCleared returns.
+        (getApplication<Application>() as CapCraftApplication).background.launch {
+            runCatching { s.save() }
+                .onFailure { android.util.Log.w("CapCraft", "the last save did not reach the disk", it) }
+            runCatching { clearPlayback() }
+            s.destroy()
+        }
     }
 
     class Factory(private val app: Application, private val path: String) : ViewModelProvider.Factory {

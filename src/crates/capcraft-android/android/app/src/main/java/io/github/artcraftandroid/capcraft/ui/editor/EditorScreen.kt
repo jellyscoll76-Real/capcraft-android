@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.geometry.Offset
@@ -112,11 +114,27 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
         onDispose { lifecycle.lifecycle.removeObserver(observer) }
     }
 
+    // A save that failed is the user's to see before the editor closes: leaving anyway is allowed,
+    // but it is a choice, not a surprise.
+    var leavingWithFailure by remember { mutableStateOf(false) }
+
     fun leave() {
+        if (vm.saveFailed) {
+            leavingWithFailure = true
+            return
+        }
         scope.launch {
             vm.stop()
             saveCover(vm)
             vm.close()
+            close()
+        }
+    }
+
+    fun leaveAnyway() {
+        leavingWithFailure = false
+        scope.launch {
+            vm.stop()
             close()
         }
     }
@@ -189,6 +207,21 @@ fun EditorScreen(path: String, incoming: List<Uri>, then: String? = null, close:
         if (exporting) {
             ExportScreen(vm, onClose = { exporting = false }, onHome = { exporting = false; leave() })
         }
+        if (leavingWithFailure) {
+            SaveFailureSheet(
+                detail = (vm.saveState as? SaveState.Failed)?.detail ?: "The project could not be saved.",
+                onRetry = {
+                    scope.launch {
+                        if (vm.saveNow()) {
+                            leavingWithFailure = false
+                            leave()
+                        }
+                    }
+                },
+                onStay = { leavingWithFailure = false },
+                onLeave = ::leaveAnyway,
+            )
+        }
         Toast(vm.message, bottom = with(density) { belowPreview.toDp() } + 28.dp) { vm.message = null }
     }
 }
@@ -215,6 +248,8 @@ private fun TopBar(vm: EditorViewModel, onClose: () -> Unit, onExport: () -> Uni
             Glyph(LucideIcons.Search, Palette.DockText, size = 24.dp, description = "Find a tool")
         }
         Spacer(Modifier.weight(1f))
+        SaveIndicator(vm.saveState)
+        Spacer(Modifier.width(6.dp))
         val t = vm.timeline
         val short = t?.let { min(it.width.toInt(), it.height.toInt()) } ?: 1080
         Row(
@@ -587,6 +622,63 @@ private fun Busy(label: String) {
 }
 
 /** The project's cover: its first frame, small, saved beside the document for the home screen. */
+/**
+ * How the project's last write went, in the top bar: a quiet cloud check when it is saved, a spinner
+ * while it is being written, and an unmistakable red mark with the reason when it could not be.
+ * Tapping the failure retries; a save that has failed stays visible until one succeeds.
+ */
+@Composable
+private fun SaveIndicator(state: SaveState) {
+    val (tint, label, icon) = when (state) {
+        is SaveState.Failed -> Triple(Color(0xFFFF6B6B), "Not saved", LucideIcons.TriangleAlert)
+        is SaveState.Saving -> Triple(Palette.TextSecondary, "Saving", LucideIcons.Check)
+        is SaveState.Saved -> Triple(Palette.TextTertiary, "Saved", LucideIcons.Check)
+        SaveState.Idle -> return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Glyph(icon, tint, size = 18.dp, description = label)
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = Type.Small.copy(fontSize = 11.sp), color = tint)
+    }
+}
+
+/** The editor is closing and the project could not be written: save again, stay, or leave without it. */
+@Composable
+private fun SaveFailureSheet(detail: String, onRetry: () -> Unit, onStay: () -> Unit, onLeave: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(onClick = onStay), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(horizontal = 32.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(Palette.Panel).padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Glyph(LucideIcons.TriangleAlert, Color(0xFFFF6B6B), size = 30.dp)
+            Spacer(Modifier.height(12.dp))
+            Text("Your changes are not saved", style = Type.Title.copy(textAlign = TextAlign.Center))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "The project could not be written: $detail. Leaving now would keep the last saved version only.",
+                style = Type.Small.copy(textAlign = TextAlign.Center),
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Card).clickable(onClick = onLeave),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Leave anyway", style = Type.BodyStrong.copy(fontSize = 14.sp)) }
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Accent).clickable(onClick = onRetry),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Try again", style = Type.BodyStrong.copy(color = Palette.OnAccent, fontSize = 14.sp)) }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onStay),
+                contentAlignment = Alignment.Center,
+            ) { Text("Keep editing", style = Type.Small) }
+        }
+    }
+}
+
 private suspend fun saveCover(vm: EditorViewModel) {
     // a picture from the album, chosen in the cover editor, is kept as it is
     if (vm.coverAt < 0) return
