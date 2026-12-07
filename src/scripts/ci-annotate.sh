@@ -29,7 +29,7 @@ if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
   # The cause is usually a few dozen lines *above* the stack trace that ends the output, so emit
   # from the head of the tail window rather than the last line: Gradle prints
   # "What went wrong: <the error>" before it prints 100 frames of stack.
-  tail -n 120 "$out" | head -60 | while IFS= read -r line; do
+  tail -n 220 "$out" | head -80 | while IFS= read -r line; do
     printf '::error title=%s::%s\n' "$title" "$line"
   done
 fi
