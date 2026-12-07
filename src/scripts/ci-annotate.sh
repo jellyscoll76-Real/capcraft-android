@@ -34,15 +34,24 @@ if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
   # Gradle's useful lines are "What went wrong:", "> <error>", "e: file.kt:12:34 <error>" and
   # "Caused by:"; Rust's are "error[E0xxx]:" and the following line; a shell's is anything with
   # "error:" or "not found".
-  matches=$(grep -v -E '^[[:space:]]*at (org\.|java\.|kotlin\.|jdk\.|com\.android\.)' "$out" \
-    | grep -E -i 'what went wrong|^> |^e: |^error|^test .* FAILED|failures:|panicked|exception|expected|unresolved|cannot|not found|caused by|failed' \
-    | grep -v -E '^\s*$' \
-    | cut -c1-400)
-  # The LAST matching lines, not the first. A test run compiles for ten minutes and prints its
-  # one real failure at the end; taking the head of the list reported "Compiling thiserror" and
-  # a passing test summary instead of the failure (run 47875996074). The first-install case is
-  # still covered because a Gradle configuration failure also prints its cause last.
-  message=$(printf '%s\n' "$matches" | tail -12 | tr '\n' ' ' | cut -c1-900)
+  clean=$(grep -v -E '^[[:space:]]*at (org\.|java\.|kotlin\.|jdk\.|com\.android\.)' "$out")
+
+  # Two tiers, because "does this line mention a problem" is not the same as "this line IS the
+  # problem". A `cargo test --workspace` prints dozens of "test result: ok" summaries around the
+  # one that is not ok; the loose tier matched those and reported them as the failure (run
+  # 47878603423). The strict tier only accepts lines that cannot be anything else, and the loose
+  # tier is used only when the strict one finds nothing.
+  strict=$(printf '%s\n' "$clean" \
+    | grep -E 'FAILED|^failures:|^error(\[|:)|^ *panicked|what went wrong|^e: ' \
+    | grep -v -E '^\s*$' | cut -c1-400)
+  if [ -n "$strict" ]; then
+    message=$(printf '%s\n' "$strict" | tail -10 | tr '\n' ' ' | cut -c1-900)
+  else
+    loose=$(printf '%s\n' "$clean" \
+      | grep -E -i '^> |caused by|^test .* FAILED|exception|expected|unresolved|cannot|not found|failed' \
+      | grep -v -E '^\s*$' | cut -c1-400)
+    message=$(printf '%s\n' "$loose" | tail -10 | tr '\n' ' ' | cut -c1-900)
+  fi
   if [ -z "$message" ]; then
     message=$(tail -n 6 "$out" | tr '\n' ' ' | cut -c1-900)
   fi
