@@ -159,6 +159,38 @@ Until one of those is done and verified, **the 77 tests in `capcraft-android` an
 `concat-speech` do not run in CI on any platform** — the workflow excludes them explicitly and
 says so in a comment, rather than hiding it.
 
+## 4.2 The GPL encoder in the test build, and why it does not reach the APK
+
+A consequence of §4 that came out of the CI repair and deserves to be written down before someone
+finds `--enable-gpl` in a script and assumes the worst.
+
+**The problem.** The engine's encoder selection (`concat-media/src/encode.rs`, `encoders`) lists
+`libx264` first for H.264 on a desktop Linux. 29 engine tests encode a small clip and read it back
+to exercise the reader pool, prefetch and probe; without an encoder they fail at
+`expect("the linked FFmpeg encodes h264")`. A **pure-LGPL** FFmpeg contains no encoder at all that
+desktop Linux can use: `libx264`, `h264_nvenc`, `h264_qsv` and `h264_amf` are all external.
+
+**Why the shipped build must not gain one.** x264 is **GPL-2.0**, and per §4 GPL-2.0-only cannot be
+combined with AGPL-3.0. Adding x264 to the phone build would make the app undistributable in the
+form it is now licensed. The mobile build stays as it is: `scripts/ffmpeg-mobile.sh` has no
+`--enable-gpl`, and the Android branch has no path to one.
+
+**The resolution.** `FFMPEG_GPL_TESTS=1` adds `--enable-gpl --enable-libx264 --enable-libx265`
+**inside the `x86_64-unknown-linux-gnu` arm only**, off by default, and CI sets it for the job that
+runs the tests. Assessment:
+
+| Question | Answer |
+|---|---|
+| Is the resulting binary distributed? | No. It is built in a CI job and discarded with the runner. |
+| Can the phone build pick it up? | No — the flag is read in one `case` arm that Android and iOS never enter, and the Android FFmpeg is cached from a *different* invoke. A reader can check this with `grep -n FFMPEG_GPL_TESTS scripts/ffmpeg-mobile.sh`. |
+| Does it change what LGPL obligations apply? | No. LGPL-2.1 §6's relink provision is about the shipped artifacts. |
+| Is GPL-2.0 vs AGPL-3.0 still a live trap? | Yes, for anything that *ships*. This is the one place GPL code is compiled, and it is test-only. |
+
+**If this ever needs to change**, the alternative is a test-only encoder without the GPL — FFmpeg's
+own `mpeg4` or `mjpeg` encoder is built in and LGPL — but that means the tests would exercise a
+different encoder than users do, so the current arrangement (same encoder family, discarded
+binary) tests more of what actually ships.
+
 ## 5. Obligations the project should add to the release checklist
 
 Concrete, small, and currently missing:
