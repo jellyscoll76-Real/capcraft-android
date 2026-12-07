@@ -1,6 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.BuiltArtifactsLoader
 import com.android.build.api.variant.VariantOutputConfiguration
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -309,7 +310,7 @@ abstract class VerifyApk : DefaultTask() {
             ?: built.elements.firstOrNull()?.let { File(it.outputFile) }
             ?: throw GradleException("no APK in ${folder.path}")
         check(file.isFile) { "no APK at ${file.path}" }
-        val entries = java.util.zip.ZipFile(file).use { zip ->
+        val entries = ZipFile(file).use { zip ->
             zip.entries().asSequence().map { it.name }.toList()
         }
         val missing = mutableListOf<String>()
