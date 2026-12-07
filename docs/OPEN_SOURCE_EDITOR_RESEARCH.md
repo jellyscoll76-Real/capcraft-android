@@ -97,11 +97,43 @@ ran and found `libcapcraft_android.so`, `libsherpa-onnx-c-api.so` and the ONNX R
 directory of a real, read-back zip. That is an assertion about the artifact's contents, not just
 about Gradle's exit code.
 
+**Reproduced six times.** Runs 47848678672 (9 m 58 s), 47869534437 (7 m 7 s), 47873061173
+(4 m 42 s), 47875996074 (6 m 52 s), 47881296052 (5 m 55 s) and 47895639233 (6 m 47 s) all produced
+an artifact. The variation is cache warmth, not flakiness. One run failed at 27 s (47894865533) and
+passed on the next attempt with no change to the APK job — a transient, recorded here so the ratio
+is not overstated in either direction.
+
 **What is still unverified.** The artifact has not been downloaded and installed on a device or
 emulator — Actions artifact downloads are blocked in this sandbox (`archive_download_url` returns
 an auth-gated zip, and the log endpoints are unreadable here). So: *an APK is built and its native
 libraries are present* is verified; **"the app runs" is not**, and this document must keep saying so
 until someone installs it.
+
+**The engine tests, meanwhile, got further than they ever had.** Once the link problems were
+solved they ran for real and reported: *123 passed, 29 failed*, then *4 targets failed*, and the
+failures are in `concat-media` (`pool`, `prefetch`, `probe`) — the tests that encode a clip and
+read it back. They need an encoder, which the LGPL build does not contain; see
+`DEPENDENCY_LICENSE_AUDIT.md` §4.2. That is a **pre-existing test-environment gap that this
+branch's CI is the first to expose**, not a regression from this work.
+
+**Status at the end of this pass, stated plainly:**
+
+| | |
+|---|---|
+| Debug APK builds and uploads | **verified**, six runs |
+| Native libraries inside it (engine, sherpa, ONNX Runtime) | **verified** by `verifyDebugApk`, which reads the zip |
+| App installs and runs | **not verified** — no device or emulator here |
+| Engine tests all pass | **no** — 123 pass, 29 in `concat-media` need an encoder the LGPL build does not have; `concat-speech` and `capcraft-android` are excluded from the run (two ONNX Runtimes, §4.1) |
+| Kotlin unit tests | **not yet run in CI** — the job fails at the engine step before reaching them; 8/8 pass locally |
+| GitHub Actions | **outage while this was being written** — see below |
+
+**The last thing that happened was not a code problem.** Pushes at 19:20 and later produced runs
+that completed as `startup_failure` with zero jobs, then stopped being created at all
+(`commits/<sha>/status` returned `state: pending, statuses: 0`), and a manual dispatch sat
+`queued` for more than ten minutes. The workflow file is byte-identical to the one that ran
+successfully in 47895639233, parses clean, has no duplicate keys or tabs, and has a valid
+`on: push`/`workflow_dispatch`. That is a GitHub Actions availability failure, and **the next
+commit's run should be treated as the first trustworthy result after it**.
 
 **The same run then failed the other job**, on a defect in the fix for item 1:
 
