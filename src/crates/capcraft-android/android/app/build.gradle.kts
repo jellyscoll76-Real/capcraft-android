@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -285,12 +286,24 @@ abstract class LucideIconsTask : DefaultTask() {
  * exists to make impossible to publish quietly.
  */
 abstract class VerifyApk : DefaultTask() {
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val apk: RegularFileProperty
+    // `SingleArtifact.APK` is a *directory*: a build may produce several APKs there
+    // (per ABI, per density). BuiltArtifactsLoader reads the metadata file AGP writes
+    // beside them and names each one, so this does not have to guess a file name.
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val apkFolder: DirectoryProperty
+    @get:Internal abstract val builtArtifactsLoader: Property<BuiltArtifactsLoader>
     @get:Input abstract val abis: ListProperty<String>
 
     @TaskAction
     fun verify() {
-        val file = apk.get().asFile
+        val folder = apkFolder.get().asFile
+        val built = builtArtifactsLoader.get().load(apkFolder.get())
+            ?: throw GradleException("no built APK listed in ${folder.path}")
+        val file = built.elements
+            .firstOrNull { it.attributes["split"] == null || it.attributes["split"]!!.isEmpty() }
+            ?.let { File(it.outputFile) }
+            ?: built.elements.firstOrNull()?.let { File(it.outputFile) }
+            ?: throw GradleException("no APK in ${folder.path}")
         check(file.isFile) { "no APK at ${file.path}" }
         val entries = java.util.zip.ZipFile(file).use { zip ->
             zip.entries().asSequence().map { it.name }.toList()
@@ -431,7 +444,8 @@ androidComponents {
         val verifyApk = tasks.register<VerifyApk>("verify${name}Apk") {
             group = "verification"
             description = "Checks ${name} APK carries the engine and sherpa-onnx libraries for $rustAbis"
-            apk.set(variant.artifacts.get(SingleArtifact.APK))
+            apkFolder.set(variant.artifacts.get(SingleArtifact.APK))
+            builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
             abis.set(rustAbis)
         }
         tasks.matching { it.name == "assemble$name" }.configureEach {
