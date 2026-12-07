@@ -115,6 +115,50 @@ even though CapCraft is itself copyleft. Only GPL-**3**-compatible licences comb
 (This does not change the recommendation — those projects are desktop-only anyway — but it is the
 reason a "we're GPL too, so it's fine" argument would be wrong.)
 
+## 4.1 Two ONNX Runtimes in one binary, and what it means for testing
+
+Found while repairing CI, so it is recorded here rather than only in the commit log: the
+workspace links **two independent ONNX Runtime builds into a single test binary**, and both
+bundle protobuf. The linker refuses it.
+
+```
+rust-lld: error: duplicate symbol:
+  google::protobuf::UnescapeCEscapeSequences(char const*, char*)
+```
+
+The two paths, both read from `Cargo.toml`:
+
+| Path | Where | What it links |
+|---|---|---|
+| `concat-speech` → `sherpa-onnx` (desktop Unix) | `concat-speech/Cargo.toml:50` | k2-fsa's **static** build, described in that file as "linked statically on the desktop Unixes" with "onnxruntime folded into" it |
+| `concat-speech` → `concat-host` → `concat-vision/infer` → `ort` | `concat-speech/Cargo.toml:10`, `concat-host/Cargo.toml:26` | `ort` with `download-binaries`, i.e. a second, separate ONNX Runtime |
+
+So `concat-speech` and `capcraft-android` (which depends on both directly) cannot produce a
+host test binary on Linux. That is a **build-graph** problem, not a licensing one — but it has a
+licensing dimension worth stating, because it is the reason a naive "just add an ONNX feature"
+will fail:
+
+- Both runtimes are **MIT**, and protobuf is **BSD-3-Clause**; nothing here is a licence
+  conflict. It is a *duplicate definition* conflict.
+- It does, however, mean the project cannot say "ONNX Runtime (MIT) in `NOTICE.md`" as a single
+  line if two builds ship: **each bundled copy needs its own attribution and version**, and
+  `ort`'s `download-binaries` fetches a different version from the one k2-fsa folded in.
+
+**What would actually fix it** (none of it done here — it is a dependency-graph change that
+needs testing on Android, iOS, macOS, Windows and Linux, not a CI patch):
+
+1. `ort` with **`load-dynamic`** for the host, so the runtime is `dlopen`ed at first use and its
+   protobuf symbols are never part of the link. `concat-vision/Cargo.toml:60` already does
+   exactly this for Intel Macs (with `api-23`), so the pattern and its caveats are in the codebase.
+2. Or sherpa-onnx **`shared`** on desktop Unix, as it already is on Windows/Android/iOS — the
+   `.so` carries its own protobuf. `concat-speech/src/tts.rs:46` uses sherpa unconditionally, so
+   this also changes how `OfflineTts` is found at runtime.
+3. Or accept the split and keep the exclusion now in CI, which is what the workflow does.
+
+Until one of those is done and verified, **the 77 tests in `capcraft-android` and the whole of
+`concat-speech` do not run in CI on any platform** — the workflow excludes them explicitly and
+says so in a comment, rather than hiding it.
+
 ## 5. Obligations the project should add to the release checklist
 
 Concrete, small, and currently missing:
