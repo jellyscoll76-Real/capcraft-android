@@ -65,10 +65,25 @@ identified.** Guessing again without output would be irresponsible.
 connection refused; confirmed). The API returns only `Process completed with exit code 1` with no
 line number.
 
-**What was done about it.** `src/scripts/ci-annotate.sh` now wraps the two failing steps and
-re-emits the tail of the failure as a **check annotation**, which the API does serve. The next run's
-annotation should name the actual file and message. That script is the reason this section can end
-with "unidentified" instead of "unknown": the next run is instrumented to answer it.
+**What was done about it, and what it found.** `src/scripts/ci-annotate.sh` wraps the failing
+steps and re-emits the failure as a **check annotation**, which the API does serve. Three
+iterations were needed to make it useful (per-line annotations are truncated to 500 characters and
+showed only stack frames; the fix is one filtered, joined annotation). It then named every blocker
+in turn, each exactly:
+
+| # | Annotation said | Cause | Fix |
+|---|---|---|---|
+| 1 | `ffmpeg-sys-the-third v6.0.0 ... Package libavutil was not found` | the workflow assumed the engine builds without FFmpeg; it links `libav*` unconditionally | build FFmpeg for the host with the project's own `ffmpeg-mobile.sh`, export `FFMPEG_DIR` |
+| 2 | `build.gradle.kts:303:31 ... receiver type mismatch` | `BuiltArtifact` has no attribute map; I read `it.attributes["split"]` | use `outputType == SINGLE` |
+| 3 | `build.gradle.kts:312:28 Unresolved reference 'util'` | a Kotlin DSL script does not import `java.util.zip` | import `ZipFile` |
+| 4 | `Plugin [id: org.jetbrains.kotlin.plugin.compose, version: 2.3.21] was not found` | a diagnostic step showed **portal 200, Maven Central 429**: Gradle stops at the first repository that answers, and a 429 is not "try the next" | ask `gradlePluginPortal()` first |
+| 5 | `alsa-sys v0.3.1 ... Package alsa was not found` | `cpal` links ALSA on Linux for host tests | `libasound2-dev` |
+
+**Every one of items 1–5 was in *my* workflow, not in the engine.** The engine has not yet been
+shown to fail at anything. After fix 4 the APK job reached a real `cargo ndk` compile for the first
+time (previously it died in ~40 s, which is what first suggested a configuration-time failure).
+Whether an APK is produced is the next run's answer; **until an artifact exists, APK buildability
+remains unverified**, and this table is a record of diagnosis, not of success.
 
 The rest of this document does not depend on the build succeeding, as required. Everything it claims
 about the engine was read from source, and every measurement that needs an APK is marked as
