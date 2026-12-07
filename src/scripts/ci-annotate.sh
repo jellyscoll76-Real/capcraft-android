@@ -45,7 +45,12 @@ if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
     | grep -E -i 'FAILED|^failures:|^error(\[|:)|^ *panicked|what went wrong|^e: |undefined symbol|duplicate symbol|test result: FAILED|failures:$' \
     | grep -v -E '^\s*$' | cut -c1-400)
   if [ -n "$strict" ]; then
-    message=$(printf '%s\n' "$strict" | tail -10 | tr '\n' ' ' | cut -c1-900)
+    # Drop the "test result: ok" lines before taking a suffix. A suite that has finished prints
+    # dozens of them, and ten of those is a full window that says nothing: run 47895639233 ended
+    # on "error: 4 targets failed" and the annotation showed only passing summaries.
+    message=$(printf '%s\n' "$strict" \
+      | grep -v -E 'test result: ok' \
+      | tail -10 | tr '\n' ' ' | cut -c1-900)
   else
     loose=$(printf '%s\n' "$clean" \
       | grep -E -i '^> |caused by|^test .* FAILED|exception|expected|unresolved|cannot|not found|failed' \
