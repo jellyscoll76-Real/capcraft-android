@@ -48,6 +48,23 @@ fn main() {
             for lib in ["z", "m"] {
                 println!("cargo:rustc-link-lib={lib}");
             }
+            // A test build adds x264/x265 (see FFMPEG_GPL_TESTS in ffmpeg-mobile.sh). Both are
+            // C++, and their static archives leave the C++ runtime to the linker, so a link
+            // that included them needs libstdc++. Asked for only when they are actually in the
+            // build, by the same pkg-config with which the script decided to enable them.
+            if std::env::var("FFMPEG_GPL_TESTS").as_deref() == Ok("1") {
+                for lib in ["x264", "x265"] {
+                    let found = std::process::Command::new("pkg-config")
+                        .args(["--exists", lib])
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if found {
+                        println!("cargo:rustc-link-lib={lib}");
+                    }
+                }
+                println!("cargo:rustc-link-lib=dylib=stdc++");
+            }
         }
         _ => {}
     }
