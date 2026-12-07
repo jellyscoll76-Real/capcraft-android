@@ -9,6 +9,12 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Without these two, a restored `target/` (Swatinem/rust-cache) keeps the script's output
+    // from an earlier run, and links that were correct then are used now. A link that is right
+    // only when nothing is cached is a bug: run 47885942301 was still missing -lx264 after the
+    // flag was added, with libavcodec.a carrying libx264.o.
+    println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    println!("cargo:rerun-if-env-changed=FFMPEG_GPL_TESTS");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     match os.as_str() {
         // MediaCodec through the NDK, the camera device, and the JNI it all
@@ -52,16 +58,13 @@ fn main() {
             // C++, and their static archives leave the C++ runtime to the linker, so a link
             // that included them needs libstdc++. Asked for only when they are actually in the
             // build, by the same pkg-config with which the script decided to enable them.
+            // The flag is the contract: ffmpeg-mobile.sh has already required x264 and x265
+            // (and warned loudly if either was missing) when it was told to enable them, so
+            // asking pkg-config a second time here can only disagree with the FFmpeg actually
+            // built. `--enable-gpl` needs x264 for encode.rs's first choice on Linux.
             if std::env::var("FFMPEG_GPL_TESTS").as_deref() == Ok("1") {
                 for lib in ["x264", "x265"] {
-                    let found = std::process::Command::new("pkg-config")
-                        .args(["--exists", lib])
-                        .status()
-                        .map(|s| s.success())
-                        .unwrap_or(false);
-                    if found {
-                        println!("cargo:rustc-link-lib={lib}");
-                    }
+                    println!("cargo:rustc-link-lib={lib}");
                 }
                 println!("cargo:rustc-link-lib=dylib=stdc++");
             }
