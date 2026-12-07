@@ -53,9 +53,25 @@ jobs:
         working-directory: src
         run: rustup toolchain install
 
+      # The engine cannot even compile without FFmpeg: `ffmpeg-sys-the-third` runs pkg-config in
+      # its build script and stops with "Package libavutil was not found" (proven by run
+      # 47841536474). So a real FFmpeg is built first and linked through FFMPEG_DIR, exactly as
+      # on a desktop. The mobile (LGPL, NDK) build is used rather than a distro package: it is the
+      # same source the app ships, and building it needs nothing Maven or Google.
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
+
+      - name: FFmpeg for the tests
+        run: |
+          # x86_64 is the build that deliberately drops FFmpeg's hand-written assembly, so it
+          # needs no assembler and is the quickest to make on a runner. It is never shipped.
+          src/scripts/ci-annotate.sh "FFmpeg (host)" \
+            src/scripts/ffmpeg-mobile.sh x86_64-linux-android "$RUNNER_TEMP/ffmpeg-host"
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg-host" >>"$GITHUB_ENV"
+
       # The engine's own tests: save ordering, the last-good copy, recovery, export chains.
-      # FFmpeg is absent, so the tests that need a real encoder skip themselves; everything
-      # that is pure logic - the persistence rules above all - runs here.
       - name: Engine tests
         working-directory: src
         env:

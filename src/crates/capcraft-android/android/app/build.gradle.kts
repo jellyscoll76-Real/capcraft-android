@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.BuiltArtifactsLoader
+import com.android.build.api.variant.VariantOutputConfiguration
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -299,8 +300,11 @@ abstract class VerifyApk : DefaultTask() {
         val folder = apkFolder.get().asFile
         val built = builtArtifactsLoader.get().load(apkFolder.get())
             ?: throw GradleException("no built APK listed in ${folder.path}")
+        // `BuiltArtifact` has no name/value map: it exposes `outputFile` (a String) and inherits
+        // `filters` and `outputType` from `VariantOutputConfiguration`. A build with no splits
+        // has exactly one entry whose `outputType` is `SINGLE`; a split build has one per filter.
         val file = built.elements
-            .firstOrNull { it.attributes["split"] == null || it.attributes["split"]!!.isEmpty() }
+            .firstOrNull { it.outputType == VariantOutputConfiguration.OutputType.SINGLE }
             ?.let { File(it.outputFile) }
             ?: built.elements.firstOrNull()?.let { File(it.outputFile) }
             ?: throw GradleException("no APK in ${folder.path}")
