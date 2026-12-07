@@ -14,7 +14,6 @@ fn main() {
     // only when nothing is cached is a bug: run 47885942301 was still missing -lx264 after the
     // flag was added, with libavcodec.a carrying libx264.o.
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
-    println!("cargo:rerun-if-env-changed=FFMPEG_GPL_TESTS");
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     match os.as_str() {
         // MediaCodec through the NDK, the camera device, and the JNI it all
@@ -58,16 +57,14 @@ fn main() {
             // C++, and their static archives leave the C++ runtime to the linker, so a link
             // that included them needs libstdc++. Asked for only when they are actually in the
             // build, by the same pkg-config with which the script decided to enable them.
-            // The flag is the contract: ffmpeg-mobile.sh has already required x264 and x265
-            // (and warned loudly if either was missing) when it was told to enable them, so
-            // asking pkg-config a second time here can only disagree with the FFmpeg actually
-            // built. `--enable-gpl` needs x264 for encode.rs's first choice on Linux.
-            if std::env::var("FFMPEG_GPL_TESTS").as_deref() == Ok("1") {
-                for lib in ["x264", "x265"] {
-                    println!("cargo:rustc-link-lib={lib}");
-                }
-                println!("cargo:rustc-link-lib=dylib=stdc++");
-            }
+            // Deliberately no x264/x265 here. Those belong to the test build only
+            // (FFMPEG_GPL_TESTS in ffmpeg-mobile.sh), and naming them from this crate cannot
+            // work anyway: a `rustc-link-lib` from a build script is ordered with the crate's
+            // own libraries, which come BEFORE those of the dependency that emits
+            // `-lavcodec`, and a static libavcodec.a needs its x264 symbols resolved after it.
+            // Run 47889728465 failed with x264_encoder_headers still undefined for exactly
+            // that reason. CI appends them as link args instead, which land at the end of the
+            // linker line. This keeps a GPL library out of the engine's own build script.
         }
         _ => {}
     }

@@ -96,7 +96,12 @@ jobs:
         working-directory: src
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
-        run: |
+          # x264/x265 belong to the test FFmpeg only (see FFMPEG_GPL_TESTS above). They go in
+          # as link ARGS, not as rustc-link-lib from a build script: a build script's libraries
+          # are ordered with its own crate, before `-lavcodec` from the dependency that needs
+          # them, and a static libavcodec.a wants x264 resolved afterwards. Run 47889728465
+          # failed on the wrong order; these land at the end of the linker line.
+          RUSTFLAGS: "-C link-arg=-lx264 -C link-arg=-lx265"
           scripts/ci-annotate.sh "cargo test" \
             cargo test --workspace --no-fail-fast \
               --exclude concat-speech --exclude capcraft-android
