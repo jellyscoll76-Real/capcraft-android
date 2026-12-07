@@ -58,9 +58,9 @@ jobs:
       # that is pure logic - the persistence rules above all - runs here.
       - name: Engine tests
         working-directory: src
-        run: cargo test --workspace --no-fail-fast
         env:
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: scripts/ci-annotate.sh "cargo test" cargo test --workspace --no-fail-fast
 
       # The same tests as `cargo test -p concat-host`, without needing crates.io: useful when
       # the engine's dependency resolution is what is broken.
@@ -138,7 +138,8 @@ jobs:
           cd crates/capcraft-android/android
           # verifyDebugApk is finalised onto assembleDebug: the build fails if the engine or
           # the sherpa runtime is missing from the APK.
-          ./gradlew assembleDebug "-Pcapcraft.abis=arm64-v8a" --no-daemon
+          ../../../scripts/ci-annotate.sh "Gradle assembleDebug" \
+            ./gradlew assembleDebug "-Pcapcraft.abis=arm64-v8a" --no-daemon --stacktrace
           mkdir -p "$GITHUB_WORKSPACE/dist"
           cp app/build/outputs/apk/debug/app-debug.apk \
              "$GITHUB_WORKSPACE/dist/capcraft-${GITHUB_SHA::7}-arm64-debug.apk"
