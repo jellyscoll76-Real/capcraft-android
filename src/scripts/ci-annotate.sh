@@ -26,9 +26,10 @@ trap 'rm -f "$out"' EXIT
 status=${PIPESTATUS[0]}
 
 if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
-  # 60 000 characters is far more than a sane annotation needs; the point is the cause, which is
-  # almost always in the last few dozen lines.
-  tail -c 60000 "$out" | tail -45 | while IFS= read -r line; do
+  # The cause is usually a few dozen lines *above* the stack trace that ends the output, so emit
+  # from the head of the tail window rather than the last line: Gradle prints
+  # "What went wrong: <the error>" before it prints 100 frames of stack.
+  tail -n 120 "$out" | head -60 | while IFS= read -r line; do
     printf '::error title=%s::%s\n' "$title" "$line"
   done
 fi
