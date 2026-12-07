@@ -34,15 +34,17 @@ if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
   # Gradle's useful lines are "What went wrong:", "> <error>", "e: file.kt:12:34 <error>" and
   # "Caused by:"; Rust's are "error[E0xxx]:" and the following line; a shell's is anything with
   # "error:" or "not found".
-  message=$(grep -v -E '^[[:space:]]*at (org\.|java\.|kotlin\.|jdk\.|com\.android\.)' "$out" \
-    | grep -E -i 'what went wrong|^> |^e: |error|exception|expected|unresolved|cannot|not found|caused by|failed' \
+  matches=$(grep -v -E '^[[:space:]]*at (org\.|java\.|kotlin\.|jdk\.|com\.android\.)' "$out" \
+    | grep -E -i 'what went wrong|^> |^e: |^error|^test .* FAILED|failures:|panicked|exception|expected|unresolved|cannot|not found|caused by|failed' \
     | grep -v -E '^\s*$' \
-    | head -12 \
-    | cut -c1-400 \
-    | tr '\n' ' ' \
-    | cut -c1-900)
+    | cut -c1-400)
+  # The LAST matching lines, not the first. A test run compiles for ten minutes and prints its
+  # one real failure at the end; taking the head of the list reported "Compiling thiserror" and
+  # a passing test summary instead of the failure (run 47875996074). The first-install case is
+  # still covered because a Gradle configuration failure also prints its cause last.
+  message=$(printf '%s\n' "$matches" | tail -12 | tr '\n' ' ' | cut -c1-900)
   if [ -z "$message" ]; then
-    message=$(tail -n 3 "$out" | tr '\n' ' ' | cut -c1-900)
+    message=$(tail -n 6 "$out" | tr '\n' ' ' | cut -c1-900)
   fi
   printf '::error title=%s::%s\n' "$title" "$message"
 fi
