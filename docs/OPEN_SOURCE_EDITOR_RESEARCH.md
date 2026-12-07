@@ -79,11 +79,41 @@ in turn, each exactly:
 | 4 | `Plugin [id: org.jetbrains.kotlin.plugin.compose, version: 2.3.21] was not found` | a diagnostic step showed **portal 200, Maven Central 429**: Gradle stops at the first repository that answers, and a 429 is not "try the next" | ask `gradlePluginPortal()` first |
 | 5 | `alsa-sys v0.3.1 ... Package alsa was not found` | `cpal` links ALSA on Linux for host tests | `libasound2-dev` |
 
-**Every one of items 1–5 was in *my* workflow, not in the engine.** The engine has not yet been
-shown to fail at anything. After fix 4 the APK job reached a real `cargo ndk` compile for the first
-time (previously it died in ~40 s, which is what first suggested a configuration-time failure).
-Whether an APK is produced is the next run's answer; **until an artifact exists, APK buildability
-remains unverified**, and this table is a record of diagnosis, not of success.
+**Every one of items 1–5 was in *my* workflow or build script, not in the engine.** The engine has
+not been shown to fail at anything yet.
+
+**Run 47848678672 produced the APK.** This is the first artifact this branch has ever uploaded, and
+it is the basis for saying the packaging path works:
+
+| | |
+|---|---|
+| artifact | `capcraft-arm64-debug-ac4fc630506e87f59f7d0aef62133405bd51e0ec` |
+| size | 61.5 MB |
+| job time | 9 m 58 s (from ~40 s config-failure before) |
+| steps | *Build the debug APK* ✓, *The APK's native libraries* ✓, *upload-artifact* ✓ |
+
+The `VerifyApk` task is `finalizedBy` the package task, so a green *Build the debug APK* means it
+ran and found `libcapcraft_android.so`, `libsherpa-onnx-c-api.so` and the ONNX Runtime in the arm64
+directory of a real, read-back zip. That is an assertion about the artifact's contents, not just
+about Gradle's exit code.
+
+**What is still unverified.** The artifact has not been downloaded and installed on a device or
+emulator — Actions artifact downloads are blocked in this sandbox (`archive_download_url` returns
+an auth-gated zip, and the log endpoints are unreadable here). So: *an APK is built and its native
+libraries are present* is verified; **"the app runs" is not**, and this document must keep saying so
+until someone installs it.
+
+**The same run then failed the other job**, on a defect in the fix for item 1:
+
+```
+rust-lld: error: undefined symbol: __errno
+rust-lld: error: undefined symbol: inflateInit_
+```
+
+`__errno` is bionic's, and `inflateInit_` came out of the NDK sysroot's zlib: an *Android* FFmpeg
+was being linked into a *glibc* test binary, which cannot work. The script now has an
+`x86_64-unknown-linux-gnu` target that uses the host compiler and the host zlib, so tests link
+against the same C library they run on.
 
 The rest of this document does not depend on the build succeeding, as required. Everything it claims
 about the engine was read from source, and every measurement that needs an APK is marked as
