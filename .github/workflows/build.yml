@@ -147,6 +147,18 @@ jobs:
           workspaces: src
           key: build-android
 
+      # TEMPORARY diagnostic: names exactly which URL the Compose plugin marker is fetched from,
+      # and what comes back. Removed once the plugin resolves.
+      - name: Plugin resolution diagnostic
+        run: |
+          v=2.3.21
+          for u in \
+            "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$v/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$v.pom" \
+            "https://plugins.gradle.org/m2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$v/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$v.pom"; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$u" || echo ERR)
+            echo "::warning title=plugin url::$code $u"
+          done
+
       - name: Build the debug APK
         run: |
           cd src
