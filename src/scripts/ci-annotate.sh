@@ -42,7 +42,7 @@ if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
   # 47878603423). The strict tier only accepts lines that cannot be anything else, and the loose
   # tier is used only when the strict one finds nothing.
   strict=$(printf '%s\n' "$clean" \
-    | grep -E 'FAILED|^failures:|^error(\[|:)|^ *panicked|what went wrong|^e: |undefined symbol|duplicate symbol|test result: FAILED|failures:$|running [0-9]+ tests? \.\.\. ' \
+    | grep -E -i 'FAILED|^failures:|^error(\[|:)|^ *panicked|what went wrong|^e: |undefined symbol|duplicate symbol|test result: FAILED|failures:$' \
     | grep -v -E '^\s*$' | cut -c1-400)
   if [ -n "$strict" ]; then
     message=$(printf '%s\n' "$strict" | tail -10 | tr '\n' ' ' | cut -c1-900)
