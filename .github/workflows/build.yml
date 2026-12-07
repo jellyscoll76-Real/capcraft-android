@@ -102,6 +102,7 @@ jobs:
           # them, and a static libavcodec.a wants x264 resolved afterwards. Run 47889728465
           # failed on the wrong order; these land at the end of the linker line.
           RUSTFLAGS: "-C link-arg=-lx264 -C link-arg=-lx265"
+        run: |
           scripts/ci-annotate.sh "cargo test" \
             cargo test --workspace --no-fail-fast \
               --exclude concat-speech --exclude capcraft-android
