@@ -6,6 +6,14 @@
 #   scripts/ffmpeg-mobile.sh x86_64-linux-android [out-dir]   (the emulator's, never shipped)
 #   scripts/ffmpeg-mobile.sh aarch64-apple-ios     [out-dir]
 #   scripts/ffmpeg-mobile.sh aarch64-apple-ios-sim [out-dir]
+#   scripts/ffmpeg-mobile.sh x86_64-unknown-linux-gnu [out-dir]
+#
+# The last one is not a phone: it builds the same FFmpeg for this machine so
+# `cargo test` can link the engine on a Linux box that has no distro FFmpeg.
+# Tests run as host binaries against the host C library, so an Android build
+# cannot serve them - linking one fails on bionic-only symbols (`__errno`,
+# `inflateInit_`; run 47848678672). That build takes its zlib from the
+# system rather than the NDK sysroot, for the same reason.
 #
 # The result is a prefix - include/ and lib/ - that concat-media's
 # bindings take through FFMPEG_DIR, exactly as they take a Homebrew or
@@ -91,6 +99,28 @@ case "$target" in
       --extra-cflags="-fno-omit-frame-pointer" \
       --extra-ldflags="-Wl,-z,max-page-size=16384")
     ;;
+  x86_64-unknown-linux-gnu)
+    echo "Building FFmpeg $version for $target with the host compiler"
+    # No --enable-cross-compile and no toolchain: configure discovers cc/ar/nm
+    # from PATH, which is what a test binary made by the host cargo will link
+    # against. zlib stays on because the system provides it (pkg-config
+    # --exists zlib gates it, so a machine without the headers disables it
+    # rather than failing, and FFmpeg reads PNG without it).
+    host_flags=()
+    for f in "${common[@]}"; do
+      # The shared list assumes a cross build against a platform SDK: drop that
+      # and the unconditional zlib, then re-add zlib only if this machine has it.
+      case "$f" in
+        --enable-cross-compile|--enable-zlib) ;;
+        *) host_flags+=("$f") ;;
+      esac
+    done
+    if pkg-config --exists zlib 2>/dev/null; then host_flags+=(--enable-zlib); else host_flags+=(--disable-zlib); fi
+    (cd "$build" && "$src/configure" "${host_flags[@]}" \
+      --target-os=linux --arch=x86_64 \
+      --extra-cflags="-fno-omit-frame-pointer")
+    ;;
+
   aarch64-apple-ios|aarch64-apple-ios-sim)
     if [ "$target" = aarch64-apple-ios ]; then
       sdk=iphoneos; min_flag="-miphoneos-version-min=$ios_min"

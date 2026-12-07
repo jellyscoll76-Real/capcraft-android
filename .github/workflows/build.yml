@@ -53,7 +53,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libclang-dev pkg-config libasound2-dev
+          sudo apt-get install -y cmake libclang-dev pkg-config libasound2-dev nasm zlib1g-dev
 
       - name: Install Rust
         working-directory: src
@@ -64,17 +64,14 @@ jobs:
       # 47841536474). So a real FFmpeg is built first and linked through FFMPEG_DIR, exactly as
       # on a desktop. The mobile (LGPL, NDK) build is used rather than a distro package: it is the
       # same source the app ships, and building it needs nothing Maven or Google.
-      - name: Install the Android NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >>"$GITHUB_ENV"
-
+      # The host build, not the Android one. A test binary is linked by this machine's cargo
+      # against the host C library; an Android FFmpeg cannot serve it (run 47848678672 failed
+      # with bionic-only `__errno` and `inflateInit_`). Same script, host target, so the source
+      # and the LGPL flags are shared with what ships.
       - name: FFmpeg for the tests
         run: |
-          # x86_64 is the build that deliberately drops FFmpeg's hand-written assembly, so it
-          # needs no assembler and is the quickest to make on a runner. It is never shipped.
           src/scripts/ci-annotate.sh "FFmpeg (host)" \
-            src/scripts/ffmpeg-mobile.sh x86_64-linux-android "$RUNNER_TEMP/ffmpeg-host"
+            src/scripts/ffmpeg-mobile.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/ffmpeg-host"
           echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg-host" >>"$GITHUB_ENV"
 
       # The engine's own tests: save ordering, the last-good copy, recovery, export chains.
@@ -152,18 +149,6 @@ jobs:
         with:
           workspaces: src
           key: build-android
-
-      # TEMPORARY diagnostic: names exactly which URL the Compose plugin marker is fetched from,
-      # and what comes back. Removed once the plugin resolves.
-      - name: Plugin resolution diagnostic
-        run: |
-          v=2.3.21
-          for u in \
-            "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$v/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$v.pom" \
-            "https://plugins.gradle.org/m2/org/jetbrains/kotlin/plugin/compose/org.jetbrains.kotlin.plugin.compose.gradle.plugin/$v/org.jetbrains.kotlin.plugin.compose.gradle.plugin-$v.pom"; do
-            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$u" || echo ERR)
-            echo "::warning title=plugin url::$code $u"
-          done
 
       - name: Build the debug APK
         run: |
