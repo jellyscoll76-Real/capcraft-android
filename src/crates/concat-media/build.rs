@@ -38,6 +38,17 @@ fn main() {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
         }
+        // A Linux test binary links the static archives ffmpeg-mobile.sh builds for the host
+        // when no distro FFmpeg is installed. Those archives carry nothing with them, and the
+        // PNG decoder goes through zlib, so the linker has to be told: run 47869534437 failed
+        // on `undefined symbol: inflateInit_` / `uncompress` for exactly this reason.
+        // `FFMPEG_DIR` being set is what says the archives are ours; without it the desktop
+        // FFmpeg is shared and brings its own dependencies.
+        "linux" if std::env::var_os("FFMPEG_DIR").is_some() => {
+            for lib in ["z", "m"] {
+                println!("cargo:rustc-link-lib={lib}");
+            }
+        }
         _ => {}
     }
 }
