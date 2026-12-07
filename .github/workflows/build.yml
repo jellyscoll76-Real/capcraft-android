@@ -46,8 +46,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # The engine's crates are compiled for the host to run their tests, and several of them link
+      # system libraries on Linux: cpal's audio backend needs ALSA (proven by run 47846060235,
+      # "Package alsa was not found"), the FFmpeg bindings need pkg-config and libclang, and the
+      # speech stack builds with cmake.
       - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y cmake libclang-dev
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake libclang-dev pkg-config libasound2-dev
 
       - name: Install Rust
         working-directory: src
