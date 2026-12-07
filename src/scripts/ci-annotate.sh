@@ -26,12 +26,25 @@ trap 'rm -f "$out"' EXIT
 status=${PIPESTATUS[0]}
 
 if [ "$status" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
-  # The cause is usually a few dozen lines *above* the stack trace that ends the output, so emit
-  # from the head of the tail window rather than the last line: Gradle prints
-  # "What went wrong: <the error>" before it prints 100 frames of stack.
-  tail -n 220 "$out" | head -80 | while IFS= read -r line; do
-    printf '::error title=%s::%s\n' "$title" "$line"
-  done
+  # One annotation, not forty. GitHub caps an annotation message at 500 characters, so forty
+  # per-line annotations each get truncated to a fragment of a stack frame and the reader learns
+  # nothing - which is what the first three versions of this script did. Instead, strip the stack
+  # frames, keep the lines that look like a message, and join them into one annotation that fits.
+  #
+  # Gradle's useful lines are "What went wrong:", "> <error>", "e: file.kt:12:34 <error>" and
+  # "Caused by:"; Rust's are "error[E0xxx]:" and the following line; a shell's is anything with
+  # "error:" or "not found".
+  message=$(grep -v -E '^[[:space:]]*at (org\.|java\.|kotlin\.|jdk\.|com\.android\.)' "$out" \
+    | grep -E -i 'what went wrong|^> |^e: |error|exception|expected|unresolved|cannot|not found|caused by|failed' \
+    | grep -v -E '^\s*$' \
+    | head -12 \
+    | cut -c1-400 \
+    | tr '\n' ' ' \
+    | cut -c1-900)
+  if [ -z "$message" ]; then
+    message=$(tail -n 3 "$out" | tr '\n' ' ' | cut -c1-900)
+  fi
+  printf '::error title=%s::%s\n' "$title" "$message"
 fi
 
 exit "$status"
