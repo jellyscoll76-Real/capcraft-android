@@ -116,6 +116,25 @@ case "$target" in
       esac
     done
     if pkg-config --exists zlib 2>/dev/null; then host_flags+=(--enable-zlib); else host_flags+=(--disable-zlib); fi
+    # FFMPEG_GPL_TESTS=1 adds x264 and x265, and is for TEST BUILDS ONLY.
+    #
+    # The engine picks encoders per target (encode.rs `encoders`), and on a desktop
+    # Linux its first choice is libx264, then the hardware ones. x264 and x265 are
+    # GPL-2.0, so an LGPL FFmpeg - the one this script builds for phones, and the
+    # one this project ships - contains neither, and 29 engine tests that encode a
+    # clip to then read back fail with `expect("the linked FFmpeg encodes h264")`.
+    #
+    # This flag is off by default and the phone branches ignore it: nothing that
+    # ships ever includes a GPL encoder. It exists so CI can run those tests
+    # instead of silently skipping them. CI is not distribution, and the binary it
+    # produces is thrown away, which is why this is acceptable here and would not
+    # be in the APK.
+    if [ "${FFMPEG_GPL_TESTS:-0}" = 1 ]; then
+      pkg-config --exists x264 && host_flags+=(--enable-gpl --enable-libx264) \
+        || echo "FFMPEG_GPL_TESTS=1 but no x264: h264 tests will fail" >&2
+      pkg-config --exists x265 && host_flags+=(--enable-gpl --enable-libx265) \
+        || echo "FFMPEG_GPL_TESTS=1 but no x265: hevc tests will fail" >&2
+    fi
     (cd "$build" && "$src/configure" "${host_flags[@]}" \
       --target-os=linux --arch=x86_64 \
       --extra-cflags="-fno-omit-frame-pointer")

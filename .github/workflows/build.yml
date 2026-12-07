@@ -53,7 +53,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake libclang-dev pkg-config libasound2-dev nasm zlib1g-dev
+          sudo apt-get install -y cmake libclang-dev pkg-config libasound2-dev nasm zlib1g-dev libx264-dev libx265-dev
 
       - name: Install Rust
         working-directory: src
@@ -69,6 +69,13 @@ jobs:
       # with bionic-only `__errno` and `inflateInit_`). Same script, host target, so the source
       # and the LGPL flags are shared with what ships.
       - name: FFmpeg for the tests
+        env:
+          # Test builds only: x264/x265 are GPL-2.0, which cannot be combined with this
+          # app's AGPL-3.0, so neither is in the FFmpeg that ships. 29 engine tests encode
+          # a clip through the first encoder encode.rs picks for a desktop (`libx264`) and
+          # cannot run without one. Building it here, into a binary that is discarded, is
+          # not distribution; see the flag's comment in ffmpeg-mobile.sh.
+          FFMPEG_GPL_TESTS: "1"
         run: |
           src/scripts/ci-annotate.sh "FFmpeg (host)" \
             src/scripts/ffmpeg-mobile.sh x86_64-unknown-linux-gnu "$RUNNER_TEMP/ffmpeg-host"
