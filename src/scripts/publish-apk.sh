@@ -81,6 +81,18 @@ fi
 # git's 'failed to push some refs' on its own says nothing. Print what git is
 # configured with first: most refusals here are a credential belonging to the
 # checkout, which is read-scoped and preferred over the one passed in.
+# Also into the step summary: the annotation path truncates, and the job log here
+# is unreadable, so the summary is the only channel that survives.
+diag=${GITHUB_STEP_SUMMARY:-/dev/null}
+{
+echo "### push diagnostics"
+echo '```'
+echo "remote: $(echo "$remote" | sed -E 's#//[^@]*@#//***@#')"
+echo "extraheader: $(git config --global --get-all http.extraheader 2>/dev/null | sed -E 's/(AUTHORIZATION:).*/\1 ***/' | head -2)"
+echo "url.insteadOf: $(git config --global --get-regexp 'url\..*insteadof' 2>/dev/null | head -2)"
+echo "token present: $([ -n "${GITHUB_TOKEN:-}" ] && echo yes || echo no), length ${#GITHUB_TOKEN}"
+} >>"$diag"
+
 echo "--- what the remote line looks like (token redacted) ---"
 echo "$remote" | sed -E 's#//[^@]*@#//***@#'
 git config --global --get-all http.extraheader 2>/dev/null | sed -E 's/(AUTHORIZATION:).*/\1 ***/' || true
