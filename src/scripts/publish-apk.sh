@@ -18,6 +18,7 @@
 # APK_BRANCH overrides the branch name, APK_DIR the directory inside it.
 set -euo pipefail
 
+set -x
 apk=${1:?usage: publish-apk.sh <apk> [lib-list-file]}
 libs=${2:-}
 branch=${APK_BRANCH:-apk-artifacts}
