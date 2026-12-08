@@ -867,12 +867,70 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     fun clipFraction(clip: ClipView): Double? {
         if (clip.durationUs <= 0) return null
         val offset = playhead - clip.startUs
-        // One frame at 30 fps is the tolerance: the playhead is quantised to
-        // frames, so a clip's edge can land up to one either side of it and a
-        // diamond tapped at the first or last instant still counts as inside.
-        val toleranceUs = 33_000L
+        // The same 34 ms the clip-keyframe diamond in the editor's bar uses
+        // (`EditorScreen`, `onKey`): one frame at 30 fps, so a clip's edge can
+        // land up to one either side of the playhead and a diamond tapped at
+        // the first or last instant still counts as inside. Two constants for
+        // one rule would be a bug waiting to drift.
+        val toleranceUs = 34_000L
         if (offset < -toleranceUs || offset > clip.durationUs + toleranceUs) return null
         return (offset.toDouble() / clip.durationUs.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+
+    /**
+     * Every instant, in timeline microseconds, at which [clip] has a key of any
+     * kind: its own transform keys and every parameter of every effect on it,
+     * deduplicated and sorted. What the key navigation steps through.
+     *
+     * Effect keys are a fraction of the clip and transform keys are seconds into
+     * it (`ClipView.keysUs`), so both are put on the timeline's clock here - the
+     * one place that conversion happens.
+     */
+    fun keyTimes(clip: ClipView): List<Long> {
+        if (clip.durationUs <= 0) return emptyList()
+        val times = sortedSetOf<Long>()
+        for (into in clip.keysUs) times.add(clip.startUs + into)
+        val chain = clipJson(clip.id)?.optJSONArray("videoEffects") ?: return times.toList()
+        for (i in 0 until chain.length()) {
+            val keys = chain.optJSONObject(i)?.optJSONObject("keys") ?: continue
+            for (param in keys.keys()) {
+                val run = keys.optJSONArray(param) ?: continue
+                for (k in 0 until run.length()) {
+                    val at = run.optJSONObject(k)?.optDouble("at", -1.0) ?: continue
+                    if (at >= 0.0) {
+                        times.add(clip.startUs + (at * clip.durationUs).toLong())
+                    }
+                }
+            }
+        }
+        return times.toList()
+    }
+
+    /**
+     * Moves the playhead to the next or previous key of [clip], wrapping to the
+     * far end when there is none beyond. Returns whether it moved: a clip with
+     * no keys at all has nowhere to go, and saying so is better than a button
+     * that appears to work.
+     */
+    fun jumpToKey(clip: ClipView, forward: Boolean): Boolean {
+        val times = keyTimes(clip)
+        if (times.isEmpty()) return false
+        // The tolerance guards only the comparison that skips the key the
+        // playhead is already on. Applying it to the wrap as well made the last
+        // key unable to wrap forward - it found nothing beyond itself, and the
+        // "nothing beyond" fallback handed back its own shifted position. The
+        // checks in `EditorViewModelKeysTest` pin both halves.
+        val tolerance = 34_000L
+        val target = if (forward) {
+            times.firstOrNull { it > playhead + tolerance } ?: times.first()
+        } else {
+            times.lastOrNull { it < playhead - tolerance } ?: times.last()
+        }
+        stop()
+        playhead = target
+        seek(target)
+        return true
     }
 
     /** One key of an animated parameter. */

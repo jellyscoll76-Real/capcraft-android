@@ -72,7 +72,8 @@ not exist as a user-facing feature at all**, despite a complete engine implement
 | Keys in preview and export | Working — both ask `shader_passes_at`; `passes_with` honours `enabled` and the `keys` of every link | Working, unchanged | `catalogue.rs:1181` `shader_passes_at` |
 | Cache invalidation on key change | A key is an engine command → new revision → flattened clip list rebuilt; the plan is keyed on that list | Working, unchanged | `session.rs` `changed()`, `flat` cache keyed on `revision` |
 | Independent per-instance keys (two blurs in one chain) | Engine-only — `entry` is an index into `videoEffects`, so keys are per link | **Implemented** — the diamond passes `entry`, resolved by package id | `Pickers.EffectAdjust` `links.indexOfFirst` |
-| Key navigation / multi-param panel | — | **Remaining** — a dedicated keyframe panel with a key row, prev/next and per-param runs | — |
+| Key navigation | none | **Implemented** — `EditorViewModel.keyTimes` gathers a clip's transform keys and every effect parameter's keys onto the timeline clock, and `jumpToKey` steps between them with wrap. 7 unit tests pin the rule, including the wrap bug the first version had. | `KeyNavigationTest` (15 tests pass with it) |
+| Keyed drag on the timeline | none | **Remaining** — a key row with draggable keys | — |
 
 **What is genuinely new for a user:** open an effect on a clip with the playhead over it, and every
 animatable knob now has a diamond. Tap it to key the knob at the playhead holding the value on

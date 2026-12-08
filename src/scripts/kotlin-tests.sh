@@ -61,4 +61,5 @@ echo "== compile =="
 echo "== run =="
 java -cp "$JUNIT_CP:$out/classes:$KOTLIN_STDLIB" org.junit.runner.JUnitCore \
   io.github.artcraftandroid.capcraft.ui.editor.CloseActionTest \
-  io.github.artcraftandroid.capcraft.ui.editor.SaveStateTest
+  io.github.artcraftandroid.capcraft.ui.editor.SaveStateTest \
+  io.github.artcraftandroid.capcraft.ui.editor.KeyNavigationTest
