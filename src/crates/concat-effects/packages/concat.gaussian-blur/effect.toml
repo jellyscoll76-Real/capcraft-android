@@ -19,6 +19,11 @@ max = 50
 default = 10
 step = 1
 unit = "px"
+# A radius that rides: the two shrink passes are drawn at a fraction of the
+# layer's pixels and read `radius` per frame, so a keyed one changes how far
+# the taps reach without changing the pass count. Zoom Blur, which is also
+# multi-pass, has carried keys since it was written.
+animate = true
 
 [wgsl]
 entry = "effect.wgsl"

@@ -1350,6 +1350,74 @@ mod tests {
         assert_eq!(old.id, "a.lift");
     }
 
+    /// The blur example, end to end at the engine's end: a real Gaussian Blur
+    /// whose radius is keyed reads back a different radius at each instant of
+    /// the clip, and the value between two keys is the ride between them.
+    ///
+    /// This is the test the app's diamond depends on. If `animate` were absent
+    /// from the manifest, or `params_at` ignored the run, a key written to the
+    /// document would render as a constant blur and the UI would be lying.
+    #[test]
+    fn a_keyed_blur_radius_is_worth_a_different_amount_at_each_instant() {
+        let catalogue = Catalogue::compiled_in();
+        let package = catalogue
+            .get("concat.gaussian-blur")
+            .expect("the built-in blur");
+        assert!(
+            package
+                .manifest
+                .params
+                .iter()
+                .any(|param| param.key == "radius" && param.animate),
+            "blur's radius is offered as animatable"
+        );
+
+        let mut link = AppliedFilter::new("concat.gaussian-blur");
+        link.params.insert("radius".into(), 10.0);
+        link.keys.insert(
+            "radius".into(),
+            vec![
+                ParamKey {
+                    at: 0.0,
+                    value: 4.0,
+                    ease: KeyEase::LINEAR,
+                },
+                ParamKey {
+                    at: 1.0,
+                    value: 40.0,
+                    ease: KeyEase::LINEAR,
+                },
+            ],
+        );
+
+        // What the renderer asks each frame: the radius there.
+        let radius_at = |at: f64| {
+            link.params_at(at)
+                .get("radius")
+                .copied()
+                .expect("a radius every frame")
+        };
+        assert_eq!(radius_at(0.0), 4.0);
+        assert_eq!(radius_at(1.0), 40.0);
+        assert!(
+            (radius_at(0.5) - 22.0).abs() < 1e-6,
+            "halfway is halfway between the keys, got {}",
+            radius_at(0.5)
+        );
+        // And the passes the compositor draws carry that value, not the held one.
+        let passes = catalogue.shader_passes_at(&[link.clone()], 0.5, None);
+        assert_eq!(passes.len(), 1, "one package, one pass chain");
+        assert_eq!(
+            passes[0].values.get("radius"),
+            Some(&22.0),
+            "the pass the compositor draws carries the radius at this instant"
+        );
+
+        // With the keys taken off it is worth the value it holds again.
+        link.keys.clear();
+        assert_eq!(link.params_at(0.5)["radius"], 10.0);
+    }
+
     /// A new knob that reads one keyed old knob rides with it, each key
     /// carried through the expression at its own moment and ease.
     #[test]

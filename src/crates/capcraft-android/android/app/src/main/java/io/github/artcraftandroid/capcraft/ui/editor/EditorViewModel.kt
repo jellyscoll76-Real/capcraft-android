@@ -745,6 +745,144 @@ class EditorViewModel(app: Application, val path: String) : AndroidViewModel(app
     /** The clip as the engine holds it. */
     fun clipJson(id: String): JSONObject? = clip(id)?.json?.let { runCatching { JSONObject(it) }.getOrNull() }
 
+    // ── Effect keyframes ────────────────────────────────────────────────────
+    //
+    // A knob of an applied effect can ride over the clip instead of holding one
+    // value. The engine has played these since `Command::SetEffectKey` was
+    // added; nothing in the app could make one until now. Keys are per *entry*
+    // in the clip's chain, not per clip: the second blur in a stack animates
+    // independently of the first, which is the point of them.
+
+    /**
+     * The keyed runs of one parameter of one effect on [clipId]:
+     * `entry` is the index into the clip's `videoEffects`, [key] the manifest
+     * parameter. Empty when the parameter holds a single value.
+     */
+    fun effectKeys(clipId: String, entry: Int, key: String): List<ParamKey> {
+        val chain = clipJson(clipId)?.optJSONArray("videoEffects") ?: return emptyList()
+        val link = chain.optJSONObject(entry) ?: return emptyList()
+        val run = link.optJSONObject("keys")?.optJSONArray(key) ?: return emptyList()
+        return (0 until run.length()).mapNotNull { i ->
+            val at = run.optJSONObject(i) ?: return@mapNotNull null
+            ParamKey(
+                at = at.optDouble("at", 0.0),
+                value = at.optDouble("value", 0.0),
+                ease = (0 until 4).map { at.optJSONArray("ease")?.optDouble(it) ?: 0.0 }.let { e ->
+                    if (e.size == 4) e else linearEase
+                },
+            )
+        }.sortedBy { it.at }
+    }
+
+    /**
+     * Puts a key on [key] of [entry] at [at] (a fraction of the clip, `0..=1`)
+     * holding [value]. A key already within a hair of [at] is replaced, which
+     * is what makes dragging a key rather than stacking a second one on it.
+     *
+     * Sent with a [gesture] name, the keys made under it fold into one undo
+     * step - so scrubbing a key along the clip is one edit to undo, not fifty.
+     */
+    fun setEffectKey(
+        clipId: String,
+        entry: Int,
+        key: String,
+        at: Double,
+        value: Double,
+        ease: List<Double> = linearEase,
+        gesture: String? = null,
+    ) {
+        command(
+            JSONObject()
+                .put("op", "setEffectKey")
+                .put("clipId", clipId)
+                .put("entry", entry)
+                .put("key", key)
+                .put("at", at.coerceIn(0.0, 1.0))
+                .put("value", value)
+                .put("ease", JSONArray(ease)),
+            gesture,
+        )
+    }
+
+    /** Takes the key at [at] off [key] of [entry], if there is one. */
+    fun clearEffectKey(clipId: String, entry: Int, key: String, at: Double) {
+        command(
+            JSONObject()
+                .put("op", "clearEffectKey")
+                .put("clipId", clipId)
+                .put("entry", entry)
+                .put("key", key)
+                .put("at", at),
+        )
+    }
+
+    /** Takes every key off [key] of [entry], leaving the value it holds. */
+    fun clearEffectKeys(clipId: String, entry: Int, key: String) {
+        command(
+            JSONObject()
+                .put("op", "clearEffectKeys")
+                .put("clipId", clipId)
+                .put("entry", entry)
+                .put("key", key),
+        )
+    }
+
+    /**
+     * The value of [key] of [entry] at [at] (a fraction of the clip), whether
+     * from its keys or its held value: what the slider shows while the
+     * playhead is over the clip, and what the diamond writes when tapped.
+     */
+    fun effectValueAt(clipId: String, entry: Int, key: String, at: Double, fallback: Double): Double {
+        val keys = effectKeys(clipId, entry, key)
+        if (keys.isEmpty()) {
+            val chain = clipJson(clipId)?.optJSONArray("videoEffects") ?: return fallback
+            val params = chain.optJSONObject(entry)?.optJSONObject("params") ?: return fallback
+            return if (params.has(key)) params.optDouble(key, fallback) else fallback
+        }
+        if (at <= keys.first().at) return keys.first().value
+        if (at >= keys.last().at) return keys.last().value
+        val before = keys.last { it.at <= at }
+        val after = keys.first { it.at > at }
+        val span = after.at - before.at
+        if (span <= 0.0) return after.value
+        // Cubic-bezier timing is close enough to a straight line between two
+        // keys for reading a number; the engine owns the exact curve and this
+        // only decides what the slider face shows. Anything beyond linear at
+        // the shoulders is a display nuance, not a edit.
+        val t = ((at - before.at) / span).coerceIn(0.0, 1.0)
+        return before.value + (after.value - before.value) * t
+    }
+
+
+    /**
+     * Where the playhead falls in [clip], `0..=1`, or null when it is outside it.
+     *
+     * Keys are a fraction of the clip, not of the timeline, so a key stays on
+     * the same frame of the footage when the clip is moved, trimmed or
+     * retimed - which is what "survives move/trim/split/retime" asks of the
+     * data. Clamped into the clip when the playhead sits within half a frame of
+     * an edge, because tapping a diamond at the first or last instant is the
+     * common case and should not be refused for rounding.
+     */
+    fun clipFraction(clip: ClipView): Double? {
+        if (clip.durationUs <= 0) return null
+        val offset = playhead - clip.startUs
+        // One frame at 30 fps is the tolerance: the playhead is quantised to
+        // frames, so a clip's edge can land up to one either side of it and a
+        // diamond tapped at the first or last instant still counts as inside.
+        val toleranceUs = 33_000L
+        if (offset < -toleranceUs || offset > clip.durationUs + toleranceUs) return null
+        return (offset.toDouble() / clip.durationUs.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+    /** One key of an animated parameter. */
+    data class ParamKey(val at: Double, val value: Double, val ease: List<Double>)
+
+    companion object {
+        /** A straight line between keys, the engine's default. */
+        val linearEase: List<Double> = listOf(0.0, 0.0, 1.0, 1.0)
+    }
+
     fun toggleMainSound() {
         val main = timeline?.rows?.firstOrNull { it.kind == RowKind.MAIN } ?: return
         command(

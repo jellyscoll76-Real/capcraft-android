@@ -15,7 +15,7 @@ save cost) and `docs/audit-2026-12-07.md` (F-06 and the other findings).
 |---|---|
 | The engine caches, pools, prefetches and reuses GPU buffers already | `prefetch.rs`, `gpu.rs:706-798`, `session.rs:1141-1162` |
 | Hardware decode **and** encode are already selected on Android | `hardware.rs:168-173` (`h264/hevc/av1_mediacodec`), `hardware.rs:33-36` |
-| Proxies are generated and **never requested** | `proxy.rs:1-19`; `session.rs:1169`, `:1394` (`proxy: false`) |
+| Proxies were **never generated at all** — `proxy::ensure` had no caller | `proxy.rs:1-19`; `session.rs:1169`, `:1394` (`proxy: false`); grep for `proxy::ensure` found only the module and its tests |
 | Every preview frame is read GPU→CPU to become a bitmap | `gpu.rs:2104-2132`, `:3592` |
 | Preview decodes **originals**, compositing at ≤1080 short side | audit F-06, `session.rs:1169` |
 | Save cost was measured and reduced 50–83 % overhead → 5–10 % | `docs/PERFORMANCE.md` §1 |
@@ -106,11 +106,45 @@ good build should land, and they are deliberately modest so hitting them is mean
 
 ## 5. Change plan, in order, each gated on a measurement
 
-### P-1 — Proxies while playing (do this first)
+### P-1 — Proxies while playing — **implemented 2026-12-08, pending device measurement**
 
-**Change.** In `session.rs frame()` and the playback path, set `proxy: motion == Motion::Playing`
-(exposed as a setting: *Preview quality: Auto / Full*). Keep `proxy: false` for the paused monitor,
-for stills, and for export.
+**Correction to the original diagnosis.** This document said "proxies are generated and never
+requested". That was wrong in the more damaging direction: **`concat_host::proxy::ensure` had no
+caller anywhere in the tree.** `proxy.rs` was declared `pub mod proxy;` and was otherwise dead code.
+No proxy was ever written, so the reader pool never had one to adopt, so `proxy: false` was not a
+policy choice between the proxy and the original — there was only ever the original. The
+subsystem's own doc comment ("playback and the filmstrips read it instead of the original") and its
+test `a_written_proxy_is_read_for_a_moving_picture_only` described an intent nothing implemented.
+
+**The change, in two halves — both were needed.**
+
+1. **Generate.** New `capcraft_android::proxies` mirrors the existing `scrubs` module: `see_to()`
+   walks `scrubs::videos()` (so proxies and scrub copies can never disagree about which files are
+   footage, and both skip `placeholder` items) and calls `concat_host::proxy::ensure` for each, with
+   the probed geometry, colour range and the real HDR flag. Called from three sites, all after the
+   edit has landed: `MobileSession::open`, `State::changed` (every edit) and the import path. A
+   `HashSet` guards each file to one ask, and `ensure` is itself free to repeat.
+2. **Read.** `session.rs frame()` now sets `proxy: motion == Motion::Playing`.
+
+**Why this is safe even while the copy is still being written.** `ReaderPool::path_for` substitutes a
+proxy only when one has been *adopted*, and a proxy whose file has gone is forgotten with the
+original serving the frame (its test `a_dead_proxy_falls_back_to_the_original`). So asking for a
+proxy that does not exist yet reads the original — the change cannot produce a black frame, a missing
+frame, or a stale one. It degrades to exactly today's behaviour until the copy lands.
+
+**Quality is not reduced where it is looked at.** Paused frames, stills and export keep
+`proxy: false`. The frame a user stops on, inspects, or delivers is always the original. Only motion
+reads the stand-in, which is what `FrameSpec::proxy`'s own doc describes.
+
+**Cache hygiene.** `proxy::sweep` was also dead code. New `proxies::sweep` runs at open beside
+`scrubs::sweep`, removing copies for media that has left the project or a file that changed on disk
+(the path is keyed on size and mtime). Without it, deleting a clip would have orphaned its proxy in
+`project/cache/proxy` for the life of the project.
+
+**Still unmeasured.** No device or emulator was available, so the gate below is **not** satisfied —
+only made testable. `proxy: true` costs nothing when no proxy exists; whether it *helps* depends on
+whether 4K decode is resolution-bound on the phone in hand. That is the experiment, and it has not
+run.
 
 **Why it should work.** The proxy is already generated at long-side/2 (`proxy.rs:43`) and adopted by
 the reader pool; the decode cost of a 4K frame is dominated by resolution. The code already

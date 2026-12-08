@@ -293,6 +293,23 @@ impl ParamType {
     pub fn is_compound(self) -> bool {
         matches!(self, ParamType::Point | ParamType::Wheel | ParamType::Curve)
     }
+
+    /// The name the manifest writes it as, so a front end can choose a
+    /// control without the engine dictating one: `"float"`, `"bool"`,
+    /// `"enum"` and so on. Matches `serde(rename_all = "lowercase")` above -
+    /// the two are the same vocabulary and must not drift.
+    pub fn name(self) -> &'static str {
+        match self {
+            ParamType::Float => "float",
+            ParamType::Int => "int",
+            ParamType::Bool => "bool",
+            ParamType::Enum => "enum",
+            ParamType::Color => "color",
+            ParamType::Point => "point",
+            ParamType::Wheel => "wheel",
+            ParamType::Curve => "curve",
+        }
+    }
 }
 
 /// The `[ffmpeg]` table: a filter chain template.
@@ -1097,6 +1114,47 @@ mod tests {
             ),
             "only for a transition package",
         );
+    }
+
+    /// `ParamType::name` and the serde names are one vocabulary: the manifest
+    /// parses `type = "bool"` and a front end switches on `"bool"`, so a name
+    /// that drifted would turn every toggle in the app into a slider.
+    #[test]
+    fn a_param_type_names_itself_the_way_the_manifest_writes_it() {
+        for kind in [
+            ParamType::Float,
+            ParamType::Int,
+            ParamType::Bool,
+            ParamType::Enum,
+            ParamType::Color,
+            ParamType::Point,
+            ParamType::Wheel,
+            ParamType::Curve,
+        ] {
+            let written = kind.name();
+            // `enum` needs its values, and a curve is not animatable, so only
+            // the scalar spellings are round-tripped through a manifest.
+            if !matches!(kind, ParamType::Enum | ParamType::Curve) {
+                let source = GOOD.replace(
+                    "unit = \"px\"",
+                    &format!("type = \"{written}\"\n        max = 1"),
+                );
+                let manifest = Manifest::parse(&source)
+                    .unwrap_or_else(|error| panic!("`type = {written}` should parse: {error}"));
+                assert_eq!(
+                    manifest.params[0].kind, kind,
+                    "`type = {written}` parsed as {:?}",
+                    manifest.params[0].kind
+                );
+            }
+            // And the spelling is the lowercased variant name, which is what
+            // `serde(rename_all = "lowercase")` derives.
+            assert_eq!(
+                format!("{kind:?}").to_lowercase(),
+                written,
+                "the serde spelling and name() have drifted"
+            );
+        }
     }
 
     #[test]

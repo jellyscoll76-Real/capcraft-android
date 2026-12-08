@@ -13,17 +13,20 @@ use concat_host::session::Session;
 use concat_project::model::MediaKind;
 
 /// One video a copy is made from: its path, size, the range it is read as
-/// and whether it is HDR.
-struct Video {
-    path: String,
-    width: u32,
-    height: u32,
-    range: Option<concat_media::ColorRange>,
-    hdr: bool,
+/// and whether it is HDR. Shared with `proxies`, so both ask for copies of
+/// exactly the same files.
+pub(crate) struct Video {
+    pub(crate) path: String,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) range: Option<concat_media::ColorRange>,
+    pub(crate) hdr: bool,
 }
 
-/// The project's videos, every one, by id.
-fn videos(session: &Session) -> Vec<(String, Video)> {
+/// The project's videos, every one, by id. Geometry and range are probed
+/// facts; a video the probe could not measure is left out, because a copy at a
+/// guessed aspect is worse than none.
+pub(crate) fn videos(session: &Session) -> Vec<(String, Video)> {
     session
         .project()
         .media

@@ -2,6 +2,7 @@ package io.github.artcraftandroid.capcraft.ui.editor.panels
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -133,5 +135,55 @@ fun LayerAdjustPanel(vm: EditorViewModel) {
             }
             Spacer(Modifier.height(4.dp))
         }
+    }
+}
+
+/**
+ * The keyframe control beside one animatable knob of an effect: a diamond that fills when the
+ * playhead sits on a key, and a count once the knob rides at all.
+ *
+ * Tapping it puts a key at the playhead holding [value]; tapping it again takes that key off. A
+ * knob with no keys holds one value, which is what it did before this existed, so a user who never
+ * taps the diamond sees no change.
+ *
+ * [at] is where the playhead falls in the clip, `0..=1`, already resolved by the caller, because
+ * only the caller knows the clip's trim. Not being at a key is not a reason to refuse: the tap
+ * makes one there.
+ */
+@Composable
+fun KeyframeDiamond(
+    vm: EditorViewModel,
+    clipId: String,
+    entry: Int,
+    key: String,
+    at: Double,
+    value: Double,
+) {
+    val keys = vm.effectKeys(clipId, entry, key)
+    val onKey = keys.any { kotlin.math.abs(it.at - at) < 0.005 }
+    val animated = keys.isNotEmpty()
+    val tint = if (animated) Palette.Accent else Palette.TextSecondary
+    Box(
+        Modifier
+            .size(40.dp)
+            .clickable {
+                if (onKey) {
+                    vm.clearEffectKey(clipId, entry, key, at)
+                    if (keys.size <= 1) vm.message = "Key removed - ${key} holds one value"
+                } else {
+                    // The value written is the one the knob is showing, so a tap pins what is
+                    // already on screen rather than jumping the effect.
+                    vm.setEffectKey(clipId, entry, key, at, value)
+                    vm.message = if (keys.isEmpty()) "Keyed $key" else "Key added"
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Glyph(
+            if (onKey) LucideIcons.DiamondMinus else LucideIcons.DiamondPlus,
+            tint,
+            size = 16.dp,
+            description = if (onKey) "Remove keyframe" else "Add keyframe",
+        )
     }
 }

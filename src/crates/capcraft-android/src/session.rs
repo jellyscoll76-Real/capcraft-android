@@ -133,6 +133,10 @@ pub(crate) struct State {
     names: crate::history::Names,
     /// The videos whose scrub copies have been seen to.
     scrubbed: std::collections::HashSet<String>,
+    /// The videos whose proxies have been seen to. Separate from `scrubbed`
+    /// because the two are written for different readers and a project can
+    /// legitimately want one and not the other.
+    proxied: std::collections::HashSet<String>,
 }
 
 impl MobileSession {
@@ -207,6 +211,9 @@ impl MobileSession {
         state.revision += 1;
         crate::playback::sync(&state.session);
         crate::scrubs::see_to(&state.session, &mut state.scrubbed);
+        // Free after the first call per file - `seen` short-circuits it - and it
+        // is what gives footage imported mid-session a proxy without reopening.
+        crate::proxies::see_to(&state.session, &mut state.proxied);
         let mut view = Self::view_of(state);
         view.created_id = created.unwrap_or_default();
         view
@@ -387,6 +394,7 @@ impl MobileSession {
                 state.revision += 1;
                 let state = &mut *state;
                 crate::scrubs::see_to(&state.session, &mut state.scrubbed);
+                crate::proxies::see_to(&state.session, &mut state.proxied);
                 existing(state).ok_or_else(|| "the file did not land in the bin".to_owned())?
             }
         };
@@ -469,10 +477,16 @@ impl MobileSession {
             flat: None,
             names,
             scrubbed: std::collections::HashSet::new(),
+            proxied: std::collections::HashSet::new(),
         };
         crate::playback::sync(&state.session);
         crate::scrubs::sweep(&state.session);
+        crate::proxies::sweep(&state.session);
         crate::scrubs::see_to(&state.session, &mut state.scrubbed);
+        // And the proxies, which playback reads instead of the file while the
+        // picture moves. Both are written on the scheduler's background lanes,
+        // so opening stays as fast as it was.
+        crate::proxies::see_to(&state.session, &mut state.proxied);
         Ok(Arc::new(MobileSession {
             state: Mutex::new(state),
             gestures: AtomicU64::new(0),
@@ -1161,12 +1175,27 @@ impl MobileSession {
             };
             (clips, settings, state.session.video().color_space)
         };
+        // A moving picture reads each file's proxy where one has been adopted, and
+        // the original where none has. `ReaderPool::path_for` only substitutes a
+        // proxy that is actually adopted, and forgets one whose file has gone (see
+        // its `a_dead_proxy_falls_back_to_the_original` test), so asking here is
+        // safe before any copy exists - it simply reads the original meanwhile.
+        //
+        // This was false at every motion for a long time, and the reason it was
+        // never wrong is that nothing ever called `proxy::ensure`: the module was
+        // written and tested but no code path asked for a proxy, so asking for one
+        // would have found none. Both halves are the fix.
+        //
+        // Only for playing, not for scrubbing: a scrub keeps its own copy, which
+        // is shot full of keyframes so any instant is one seek away, and that is
+        // the better source for a drag. Paused reads the original - that is the
+        // frame the user is looking at, and it should be the real picture.
         let spec = FrameSpec {
             time: seconds(time_us).max(0.0),
             width,
             height,
             moving: motion == Motion::Playing,
-            proxy: false,
+            proxy: motion == Motion::Playing,
             scrub: motion == Motion::Scrubbing,
             color_space,
             canvas: settings.canvas,

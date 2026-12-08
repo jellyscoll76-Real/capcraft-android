@@ -52,6 +52,7 @@ pub mod motionblur;
 pub mod pauses;
 pub mod playback;
 pub mod reframe;
+mod proxies;
 mod scrubs;
 pub mod session;
 pub mod slowmo;

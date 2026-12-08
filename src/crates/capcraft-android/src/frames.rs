@@ -107,6 +107,21 @@ pub struct ParamInfo {
     pub step: f64,
     /// Unit, e.g. "%".
     pub unit: String,
+    /// The subhead the control sits under, for a panel that groups its rows -
+    /// "Color", "Lightness". Empty for a parameter with no group.
+    pub group: String,
+    /// Which control to draw and how to read the number: "float", "int",
+    /// "bool", "enum", "color", "point", "wheel" or "curve" - the manifest's
+    /// own spelling, from `concat_effects::ParamType::name`. A front end that
+    /// ignored it would draw a colour wheel as a slider.
+    pub kind: String,
+    /// Whether the control may carry keyframes. False for a curve, which the
+    /// document holds for the clip and the engine refuses to key.
+    pub animate: bool,
+    /// For `kind == "enum"`: the numbers the document may hold.
+    pub values: Vec<f64>,
+    /// For `kind == "enum"`: what each value is called, in `values` order.
+    pub labels: Vec<String>,
 }
 
 /// Every package of `kind` ("effect", "filter", "audio", "transition"), in
@@ -146,6 +161,14 @@ pub fn packages(kind: String) -> Vec<PackageInfo> {
                         default: param.default,
                         step: param.step,
                         unit: param.unit.clone(),
+                        group: param.group.clone(),
+                        // Named through the type rather than the manifest field,
+                        // so a front end switching on this string can never be
+                        // handed a kind this build does not know how to draw.
+                        kind: param.kind.name().to_owned(),
+                        animate: param.animate,
+                        values: param.values.clone(),
+                        labels: param.labels.clone(),
                     })
                     .collect(),
             }

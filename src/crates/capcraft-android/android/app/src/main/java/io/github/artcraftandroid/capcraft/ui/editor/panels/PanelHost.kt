@@ -284,12 +284,19 @@ fun ValueSlider(
     title: String? = null,
     track: androidx.compose.ui.graphics.Brush? = null,
     filled: Boolean = LocalSolidThumbs.current,
+    /**
+     * Drawn after the slider: the keyframe control, for a knob that can ride.
+     * Null - every call that predates keyframes - leaves the row exactly as it
+     * was, so adding this changed no existing slider.
+     */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         title?.let {
             Text(it, style = Type.Small, modifier = Modifier.width(72.dp))
         }
         CapSlider(value, range, label, onChange, onDone, Modifier.weight(1f), track, filled)
+        trailing?.invoke()
     }
 }
 

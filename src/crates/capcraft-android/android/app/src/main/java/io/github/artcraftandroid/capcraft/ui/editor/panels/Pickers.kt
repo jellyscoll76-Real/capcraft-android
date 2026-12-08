@@ -432,8 +432,19 @@ internal fun setKnob(vm: EditorViewModel, clipId: String, pkg: String, key: Stri
 @Composable
 private fun ColumnScope.EffectAdjust(vm: EditorViewModel, clipId: String, p: PackageInfo, onBack: () -> Unit) {
     val chain = vm.clipJson(clipId)?.optJSONArray("videoEffects")
-    val params = (0 until (chain?.length() ?: 0)).map { chain!!.getJSONObject(it) }
-        .firstOrNull { it.optString("id") == p.id }?.optJSONObject("params") ?: JSONObject()
+    val links = (0 until (chain?.length() ?: 0)).mapNotNull { chain?.optJSONObject(it) }
+    // Which link of the chain this package is: keys are per instance, so the
+    // second blur in a stack animates apart from the first.
+    val entry = links.indexOfFirst { it.optString("id") == p.id }.takeIf { it >= 0 }
+    val params = links.firstOrNull { it.optString("id") == p.id }?.optJSONObject("params") ?: JSONObject()
+    // Where the playhead sits in the clip, or null when it is outside it: a key
+    // cannot be placed on a clip the playhead is not over. `clipFraction` is the
+    // same conversion `BasicPanel` does inline for clip keys, so an effect key
+    // and a transform key placed at one playhead land on the same moment.
+    val at = vm.clip(clipId)?.let { vm.clipFraction(it) }
+    // The keys this link carries, by parameter: what tells the panel which knobs
+    // already ride. Keys on one knob say nothing about another.
+    val runs = links.firstOrNull { it.optString("id") == p.id }?.optJSONObject("keys")
     Row(Modifier.fillMaxWidth().height(46.dp).clickable(onClick = onBack).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Glyph(LucideIcons.ChevronLeft, Palette.DockText, size = 20.dp, description = "Back")
         Spacer(Modifier.width(6.dp))
@@ -446,19 +457,51 @@ private fun ColumnScope.EffectAdjust(vm: EditorViewModel, clipId: String, p: Pac
                 var held by remember { mutableStateOf<Float?>(null) }
                 val step = knob.step.takeIf { it > 0 } ?: 0.0
                 ValueSlider(
-                    value = held ?: params.optDouble(knob.key, knob.default).toFloat(),
+                    // The value on the face is what the engine plays here: the
+                    // key's ride where the knob is animated, the held value
+                    // otherwise. A keyed knob otherwise showed a stale number.
+                    value = held ?: if (entry != null && at != null) {
+                        vm.effectValueAt(clipId, entry, knob.key, at, params.optDouble(knob.key, knob.default)).toFloat()
+                    } else {
+                        params.optDouble(knob.key, knob.default).toFloat()
+                    },
                     range = knob.min.toFloat()..knob.max.toFloat(),
                     label = { v -> if (step >= 1.0) "${v.roundToInt()}" else "%.1f".format(v) },
                     onChange = { v ->
                         val snapped = if (step > 0) (kotlin.math.round(v / step) * step) else v.toDouble()
                         held = snapped.toFloat()
-                        setKnob(vm, clipId, p.id, knob.key, snapped, "effect-${knob.key}")
+                        // A knob that rides plays from its keys, and `params` is
+                        // only what it falls back to once they are gone: writing
+                        // `params` here would look like a dead slider. So a keyed
+                        // knob is set at its key under the playhead, added there
+                        // if missing - the rule `BasicPanel` already follows for
+                        // transform keys.
+                        val keyed = (runs?.optJSONArray(knob.key)?.length() ?: 0) > 0
+                        if (keyed && entry != null && at != null) {
+                            vm.setEffectKey(clipId, entry, knob.key, at, snapped, gesture = "effect-${knob.key}")
+                        } else {
+                            setKnob(vm, clipId, p.id, knob.key, snapped, "effect-${knob.key}")
+                        }
                     },
                     onDone = {
                         held = null
                         vm.endGesture()
                     },
-                    title = knob.label,
+                    title = if (runs?.optJSONArray(knob.key)?.length() ?: 0 > 0) "${knob.label} ·" else knob.label,
+                    trailing = if (knob.animate && entry != null && at != null) {
+                        {
+                            KeyframeDiamond(
+                                vm = vm,
+                                clipId = clipId,
+                                entry = entry,
+                                key = knob.key,
+                                at = at,
+                                value = params.optDouble(knob.key, knob.default),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         }
