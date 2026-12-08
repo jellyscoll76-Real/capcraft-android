@@ -219,6 +219,9 @@ jobs:
           # credentials and died with git's exit 128 (run 47990482260).
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          src/scripts/publish-apk.sh dist/*.apk dist/native-libraries.txt
+          # Wrapped so a failure names its cause: the step is allowed to fail, and a
+          # silent failure here costs a whole build to discover.
+          src/scripts/ci-annotate.sh "publish APK" \
+            src/scripts/publish-apk.sh dist/*.apk dist/native-libraries.txt
           echo "### Also on the \`apk-artifacts\` branch" >>"$GITHUB_STEP_SUMMARY"
           echo "\`git fetch origin apk-artifacts && git show FETCH_HEAD:apk/capcraft-*-arm64-debug.apk > capcraft.apk\`" >>"$GITHUB_STEP_SUMMARY" 

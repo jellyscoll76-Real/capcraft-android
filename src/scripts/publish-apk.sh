@@ -33,6 +33,10 @@ trap 'rm -rf "$work"' EXIT
 # A bare repository is all that is needed: the branch is replaced wholesale, so
 # there is no history to merge and nothing of the project's own checkout is used.
 git init -q --bare "$work/repo.git"
+# A runner's git refuses a repository in a directory owned by someone else ("dubious
+# ownership"), which $RUNNER_TEMP can look like. This is a throwaway bare repo made a
+# moment ago in the same command, so trusting it costs nothing.
+git config --global --add safe.directory "$work/repo.git" 2>/dev/null || true
 
 # The notes are what a downloader needs to check the file without the CI run:
 # the commit, the version, the size and a checksum.
@@ -50,19 +54,21 @@ git init -q --bare "$work/repo.git"
   fi
 } >"$work/BUILD-INFO.txt"
 
-cp "$apk" "$work/$name"
+mkdir -p "$work/$dir"
+cp "$apk" "$work/$dir/$name"
+cp "$work/BUILD-INFO.txt" "$work/$dir/BUILD-INFO.txt"
 cd "$work"
 
 # A worktree whose tree is exactly the branch's next content.
 export GIT_DIR=$work/repo.git GIT_WORK_TREE=$work
-git --git-dir="$work/repo.git" --work-tree="$work" add -f "$name" BUILD-INFO.txt
+git --git-dir="$work/repo.git" --work-tree="$work" add -f "$dir/$name" "$dir/BUILD-INFO.txt"
 tree=$(git --git-dir="$work/repo.git" --work-tree="$work" write-tree)
 # No parent: the branch is a slot for the newest build, not a history.
 commit=$(GIT_AUTHOR_NAME="CapCraft CI" GIT_AUTHOR_EMAIL="ci@users.noreply.github.com" \
          GIT_COMMITTER_NAME="CapCraft CI" GIT_COMMITTER_EMAIL="ci@users.noreply.github.com" \
-         git --git-dir="$work/repo.git" --work-tree="$work" commit-tree "$tree" -m \
-         "APK $name
-commit ${sha} - BUILD-INFO.txt has the checksum and the native libraries.")
+         git --git-dir="$work/repo.git" --work-tree="$work" commit-tree "$tree" \
+         -m "APK $name" \
+         -m "commit ${sha} - BUILD-INFO.txt has the checksum and the native libraries.")
 git --git-dir="$work/repo.git" update-ref "refs/heads/$branch" "$commit"
 echo "  commit $commit, tree $tree"
 
@@ -72,5 +78,8 @@ remote=https://github.com/$repo.git
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   remote="https://x-access-token:$GITHUB_TOKEN@github.com/$repo.git"
 fi
-git --git-dir="$work/repo.git" push -q --force "$remote" "refs/heads/$branch:refs/heads/$branch"
-echo "$branch now holds $dir/$name" 2>/dev/null || echo "$branch now holds $name"
+if ! git --git-dir="$work/repo.git" push --force "$remote" "refs/heads/$branch:refs/heads/$branch" 2>&1; then
+  echo "push to $branch failed; the artifact upload is unaffected" >&2
+  exit 1
+fi
+echo "$branch now holds $dir/$name"
