@@ -415,8 +415,23 @@ private fun BoxScope.KeptMark() {
     }
 }
 
-/** The settings of [p] a slider can set: numbers with a range, not colours. */
-internal fun adjustable(p: PackageInfo) = p.params.filter { it.max > it.min && it.max < 1e6 }.take(4)
+/**
+ * The settings of [p] a slider can set: numbers with a range, not colours.
+ *
+ * Animatable knobs come first. They were being cut off: `concat.adjust` declares
+ * twenty parameters and its only three animatable ones - Lift, Gamma and Gain -
+ * sit at indices 13 to 15, so a plain `take(4)` kept four knobs that cannot ride
+ * and dropped every one that can. The panel then showed no diamond anywhere and
+ * the keyframe feature looked broken on the one package that supports it best.
+ *
+ * Four is still the cap: a sheet of twenty sliders is not a panel.
+ */
+internal fun adjustable(p: PackageInfo) = p.params
+    .filter { it.max > it.min && it.max < 1e6 }
+    // `Boolean` is not `Comparable` in Kotlin, so the key is the number, and
+    // `sortedByDescending` keeps the manifest's order within each group.
+    .sortedByDescending { if (it.animate) 1 else 0 }
+    .take(4)
 
 /** Sets knob [key] of the [pkg] link on [clipId]'s chain to [value]. */
 internal fun setKnob(vm: EditorViewModel, clipId: String, pkg: String, key: String, value: Double, gesture: String) {
