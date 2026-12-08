@@ -20,7 +20,9 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # write, because the APK job commits the built APK to a branch as well as
+  # uploading it as an artifact; see scripts/publish-apk.sh for why.
+  contents: write
 
 concurrency:
   # A newer push to the same branch cancels the older build: only the latest APK matters.
@@ -191,9 +193,10 @@ jobs:
 
       - name: The APK's native libraries
         run: |
+          unzip -l dist/*.apk | grep 'lib/arm64-v8a' | awk '{print $4}' > dist/native-libraries.txt
           echo "### Native libraries" >>"$GITHUB_STEP_SUMMARY"
           echo '```' >>"$GITHUB_STEP_SUMMARY"
-          unzip -l dist/*.apk | grep 'lib/arm64-v8a' | awk '{print $4}' >>"$GITHUB_STEP_SUMMARY"
+          cat dist/native-libraries.txt >>"$GITHUB_STEP_SUMMARY"
           echo '```' >>"$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
@@ -202,3 +205,15 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      # The artifact above is the canonical download, but its URL redirects to
+      # Azure Blob Storage, which some networks cannot reach while they can reach
+      # github.com perfectly well. Publishing the same bytes to a branch gives
+      # those a route that needs only git. Not allowed to fail the job: the APK
+      # itself is the deliverable and the artifact already has it.
+      - name: Publish the APK to the apk-artifacts branch
+        continue-on-error: true
+        run: |
+          src/scripts/publish-apk.sh dist/*.apk dist/native-libraries.txt
+          echo "### Also on the \`apk-artifacts\` branch" >>"$GITHUB_STEP_SUMMARY"
+          echo "\`git fetch origin apk-artifacts && git show FETCH_HEAD:apk/capcraft-*-arm64-debug.apk > capcraft.apk\`" >>"$GITHUB_STEP_SUMMARY" 
