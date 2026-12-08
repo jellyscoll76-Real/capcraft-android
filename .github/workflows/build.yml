@@ -132,7 +132,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
+      # No credential is left in .git/config for this job: checkout persists one by
+      # default and git prefers it over everything else, which made the publish step
+      # push with a read-scoped token and be refused (run 47993933019).
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v6
         with:
@@ -212,9 +217,7 @@ jobs:
       # those a route that needs only git. Not allowed to fail the job: the APK
       # itself is the deliverable and the artifact already has it.
       - name: Publish the APK to the apk-artifacts branch
-        # Not continue-on-error while this is being made to work: a step that silently
-        # does nothing and reports success cost three builds already (steps 16-27 absent,
-        # no branch, run 47992826406). It goes back to continue-on-error at the end.
+        continue-on-error: true
         env:
           # `github.token` is available to every step, but only as a context - it is not
           # exported as an environment variable, and without this the push had no
