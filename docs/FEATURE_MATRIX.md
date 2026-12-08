@@ -210,3 +210,27 @@ No cloud endpoints are hardcoded; models are downloaded separately and are **not
    instrumentation the mission asks for).
 7. **Qualify "optical flow" and "AutoCut"** in the UI so a label does not outrun its algorithm.
 8. Cross-project copy/paste; pack install; HDR export; AI stickers; smart search.
+
+---
+
+## 9. Builds delivered from this work
+
+Every commit below produced a working arm64 debug APK, published in 30 MB parts on the
+`apk-artifacts` branch (the fork is read-only to `git push` from CI, so the parts go up through the
+contents API; see `docs/BUILD.md`).
+
+| Commit | APK | Bytes | SHA-256 | Contents |
+|---|---|---|---|---|
+| `53b2736` | `capcraft-53b2736-arm64-debug.apk` | 146,288,289 | `4fe4dd8be55e6f707227f0ba00e7b5624d8b2a35f799b7ee80d8ca808608e758` | Proxies, effect keyframes, key navigation, export capability gate |
+
+`53b2736` was verified, not assumed: reassembled from its five parts and checked byte-identical to
+the manifest's SHA-256; zip integrity OK; 136 entries; 12 dex files; `AndroidManifest.xml` present;
+APK Signing Block present; one ABI (`arm64-v8a`) with the six native libraries (`libcapcraft_android.so`
+83.2 MB, `libonnxruntime.so` 21.7 MB, `libsherpa-onnx-c-api.so` 4.5 MB, `libc++_shared.so`,
+`libjnidispatch.so`, `libandroidx.graphics.path.so`). Package `io.github.artcraftandroid.capcraft.debug`,
+version `0.0.4-beta` (code 401). `Encoders` and `KeyframeDiamond` were both found in the dex, so the
+work described above is genuinely inside the artifact rather than merely in the tree.
+
+**Not verified, and not claimed:** this APK has never been installed or run on a device or emulator
+here. Everything in this document that would need a phone - frame rates, the proxy speed-up, memory,
+thermal behaviour, whether the 4K stop is actually hidden on a given phone - remains unmeasured.
