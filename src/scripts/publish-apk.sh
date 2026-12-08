@@ -78,6 +78,15 @@ remote=https://github.com/$repo.git
 if [ -n "${GITHUB_TOKEN:-}" ]; then
   remote="https://x-access-token:$GITHUB_TOKEN@github.com/$repo.git"
 fi
+# git's 'failed to push some refs' on its own says nothing. Print what git is
+# configured with first: most refusals here are a credential belonging to the
+# checkout, which is read-scoped and preferred over the one passed in.
+echo "--- what the remote line looks like (token redacted) ---"
+echo "$remote" | sed -E 's#//[^@]*@#//***@#'
+git config --global --get-all http.extraheader 2>/dev/null | sed -E 's/(AUTHORIZATION:).*/\1 ***/' || true
+echo "--- refs on the server before the push ---"
+git --git-dir="$work/repo.git" ls-remote "$remote" 2>&1 | head -5
+
 if ! git --git-dir="$work/repo.git" push --force "$remote" "refs/heads/$branch:refs/heads/$branch" 2>&1; then
   echo "push to $branch failed; the artifact upload is unaffected" >&2
   exit 1
