@@ -2,6 +2,7 @@ package io.github.artcraftandroid.capcraft.engine
 
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
+import android.media.MediaFormat
 
 /**
  * What this device can actually encode, read from its own codec list rather
@@ -42,13 +43,20 @@ object Encoders {
     )
 
     /**
+     * `video/avc` under its SDK constant. `MediaCodecInfo` declares no `MimeType`
+     * holder - the second thing my stub harness invented, and the Gradle build
+     * said so (run 48026677255).
+     */
+    const val H264 = MediaFormat.MIMETYPE_VIDEO_AVC
+
+    /**
      * Reads the device's encoders. Cheap enough for the main thread once per
      * process: `MediaCodecList` is a cached registry and this only walks it.
      *
-     * [fps] is the rate a size must be able to carry, so the answer is about
-     * the export being offered rather than a theoretical maximum.
+     * [fps] is the rate a size must be able to carry, so the answer is about the
+     * export being offered rather than a theoretical maximum.
      */
-    fun reach(mime: String = MediaCodecInfo.MimeType.H264, fps: Int = 30): Reach {
+    fun reach(mime: String = H264, fps: Int = 30): Reach {
         val sizes = listOf(2160, 1440, 1080)
         var best: Reach? = null
         var sawHardware = false
@@ -64,11 +72,13 @@ object Encoders {
         for (info in list.codecInfos) {
             if (!info.isEncoder) continue
             if (info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) continue
+            // `getCapabilitiesForType` throws `IllegalArgumentException` for a
+            // type the codec does not really carry; that is already an
+            // `Exception`, so one catch covers it rather than two where the
+            // second could never run.
             val caps = try {
                 info.getCapabilitiesForType(mime)
             } catch (error: Exception) {
-                continue
-            } catch (error: IllegalArgumentException) {
                 continue
             }
             // minSdk is 29, so `isHardwareAccelerated` is always there; no
@@ -78,17 +88,9 @@ object Encoders {
             if (hardware) sawHardware = true else sawSoftware = true
 
             val video = caps.videoCapabilities ?: continue
-            fun takes(short: Int): Boolean {
-                // The frame is portrait or landscape depending on the project, so
-                // ask both ways: a codec may cap the long side, and a 1080x1920
-                // export is the same workload as 1920x1080.
-                val long = short * 16 / 9
-                return (video.isSizeSupported(long, short) && video.getSupportedFrameRatesFor(long, short)
-                    .let { it.upper.toInt() >= fps }) ||
-                    (video.isSizeSupported(short, long) && video.getSupportedFrameRatesFor(short, long)
-                        .let { it.upper.toInt() >= fps })
-            }
-            val reaches = sizes.map(::takes)
+            // One implementation of the question, guarded the same way wherever
+            // it is asked - a second copy here is how the two drift apart.
+            val reaches = sizes.map { short -> takesAt(fps, video, short) }
             val candidate = Reach(
                 uhd = reaches[0],
                 twoK = reaches[1],
@@ -97,7 +99,14 @@ object Encoders {
                 // says so here rather than by failing at export time.
                 highFrameRate = takesAt(fps = 60, video = video, short = 1080),
                 hardware = hardware,
-                maxShortSide = if (hardware) sizes.filter(::takes).maxOrNull() ?: 0 else 0,
+                // The largest size this encoder takes, reused from `reaches`
+                // rather than asked again - the two could disagree if the codec
+                // were queried twice with different answers.
+                maxShortSide = if (hardware) {
+                    sizes.filterIndexed { index, _ -> reaches[index] }.maxOrNull() ?: 0
+                } else {
+                    0
+                },
             )
             if (hardware) largestHardwareSeen = maxOf(largestHardwareSeen, candidate.maxShortSide)
             // Prefer a hardware encoder's answer: a software one that advertises
@@ -119,14 +128,37 @@ object Encoders {
         )
     }
 
-    /** Whether a [short]-sized frame at [fps] is accepted by [video]. */
-    // `VideoCapabilities` is nested in `MediaCodecInfo`: `android.media`
-    // declares no top-level class of that name, and the unqualified spelling
-    // is what failed the Gradle build (run 48024873913).
+    /**
+     * Whether a `short`-by-`long` frame at [fps] is accepted, asked both ways up
+     * because an export is as likely portrait as landscape.
+     *
+     * `areSizeAndRateSupported` is the API for this question and is used instead
+     * of pairing `isSizeSupported` with `getSupportedFrameRatesFor`, for two
+     * reasons the reference documents: the size call **throws** on a size it
+     * does not support rather than returning false, and the rate call **may
+     * return null** when the codec published no performance points - so the
+     * naive pairing can crash a phone that would have been fine. Any throw is
+     * read as "not supported": a capability query that cannot answer is not
+     * evidence of support.
+     */
     private fun takesAt(fps: Int, video: MediaCodecInfo.VideoCapabilities, short: Int): Boolean {
         val long = short * 16 / 9
-        return (video.isSizeSupported(long, short) && video.getSupportedFrameRatesFor(long, short).upper >= fps) ||
-            (video.isSizeSupported(short, long) && video.getSupportedFrameRatesFor(short, long).upper >= fps)
+        return supported(video, long, short, fps) || supported(video, short, long, fps)
+    }
+
+    private fun supported(
+        video: MediaCodecInfo.VideoCapabilities,
+        width: Int,
+        height: Int,
+        fps: Int,
+    ): Boolean = try {
+        video.areSizeAndRateSupported(width, height, fps.toDouble())
+    } catch (error: RuntimeException) {
+        // `IllegalArgumentException` for a size it does not support, and a bad
+        // vendor codec can throw worse: neither is a reason to take the export
+        // sheet down with it, and an unanswerable query is not evidence of
+        // support.
+        false
     }
 
     /**
