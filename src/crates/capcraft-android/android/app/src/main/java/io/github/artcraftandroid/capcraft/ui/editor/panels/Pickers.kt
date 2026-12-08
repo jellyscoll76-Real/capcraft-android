@@ -449,6 +449,23 @@ private fun ColumnScope.EffectAdjust(vm: EditorViewModel, clipId: String, p: Pac
         Glyph(LucideIcons.ChevronLeft, Palette.DockText, size = 20.dp, description = "Back")
         Spacer(Modifier.width(6.dp))
         Text(p.name, style = Type.BodyStrong)
+        Spacer(Modifier.weight(1f))
+        // Step between this clip's keys: its own transform keys and every
+        // effect's, so a keyed chain can be checked at each key rather than
+        // hunted for with the scrubber. Dark when the clip has no keys.
+        val clip = vm.clip(clipId)
+        val keyed = clip != null && vm.keyTimes(clip).isNotEmpty()
+        val tint = if (keyed) Palette.DockText else Palette.Disabled
+        Box(Modifier.size(36.dp).clickable(enabled = keyed) {
+            clip?.let { vm.jumpToKey(it, forward = false) }
+        }, contentAlignment = Alignment.Center) {
+            Glyph(LucideIcons.ChevronLeft, tint, size = 20.dp, description = "Previous keyframe")
+        }
+        Box(Modifier.size(36.dp).clickable(enabled = keyed) {
+            clip?.let { vm.jumpToKey(it, forward = true) }
+        }, contentAlignment = Alignment.Center) {
+            Glyph(LucideIcons.ChevronRight, tint, size = 20.dp, description = "Next keyframe")
+        }
     }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         adjustable(p).forEach { knob ->

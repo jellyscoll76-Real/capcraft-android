@@ -1,7 +1,6 @@
 package io.github.artcraftandroid.capcraft.engine
 
 import android.media.MediaCodecInfo
-import android.media.VideoCapabilities
 import android.media.MediaCodecList
 
 /**
@@ -121,10 +120,10 @@ object Encoders {
     }
 
     /** Whether a [short]-sized frame at [fps] is accepted by [video]. */
-    // `VideoCapabilities` is a top-level `android.media` class, not nested in
-    // `MediaCodecInfo` - the nesting is only how `getCapabilitiesForType`
-    // hands it back.
-    private fun takesAt(fps: Int, video: VideoCapabilities, short: Int): Boolean {
+    // `VideoCapabilities` is nested in `MediaCodecInfo`: `android.media`
+    // declares no top-level class of that name, and the unqualified spelling
+    // is what failed the Gradle build (run 48024873913).
+    private fun takesAt(fps: Int, video: MediaCodecInfo.VideoCapabilities, short: Int): Boolean {
         val long = short * 16 / 9
         return (video.isSizeSupported(long, short) && video.getSupportedFrameRatesFor(long, short).upper >= fps) ||
             (video.isSizeSupported(short, long) && video.getSupportedFrameRatesFor(short, long).upper >= fps)
