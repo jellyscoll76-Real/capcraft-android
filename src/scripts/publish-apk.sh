@@ -100,7 +100,13 @@ git config --global --get-all http.extraheader 2>/dev/null | sed -E 's/(AUTHORIZ
 echo "--- refs on the server before the push ---"
 git --git-dir="$work/repo.git" ls-remote "$remote" 2>&1 | head -5
 
-if ! git --git-dir="$work/repo.git" push --force "$remote" "refs/heads/$branch:refs/heads/$branch" 2>&1; then
+if ! git --git-dir="$work/repo.git" push --force "$remote" "refs/heads/$branch:refs/heads/$branch" >"$work/push.log" 2>&1; then
+  # One annotation per line: GitHub caps the message, and the reason is usually
+  # the third or fourth line rather than the first.
+  echo "--- push log ---"
+  sed -E 's#//[^@]*@#//***@#g' "$work/push.log" | head -12 | while IFS= read -r line; do
+    echo "::error title=git push::$line"
+  done
   echo "push to $branch failed; the artifact upload is unaffected" >&2
   exit 1
 fi
