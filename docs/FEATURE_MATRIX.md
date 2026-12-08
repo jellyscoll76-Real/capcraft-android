@@ -222,6 +222,7 @@ contents API; see `docs/BUILD.md`).
 | Commit | APK | Bytes | SHA-256 | Contents |
 |---|---|---|---|---|
 | `53b2736` | `capcraft-53b2736-arm64-debug.apk` | 146,288,289 | `4fe4dd8be55e6f707227f0ba00e7b5624d8b2a35f799b7ee80d8ca808608e758` | Proxies, effect keyframes, key navigation, export capability gate |
+| `220093d` | `capcraft-220093d-arm64-debug.apk` | 146,288,289 | `906e39654a6a09a181fba51fb4ae920de1cc977bf08243eab048f61c6584355c` | As above, plus the effect panel no longer hiding animatable knobs |
 
 `53b2736` was verified, not assumed: reassembled from its five parts and checked byte-identical to
 the manifest's SHA-256; zip integrity OK; 136 entries; 12 dex files; `AndroidManifest.xml` present;
@@ -230,6 +231,18 @@ APK Signing Block present; one ABI (`arm64-v8a`) with the six native libraries (
 `libjnidispatch.so`, `libandroidx.graphics.path.so`). Package `io.github.artcraftandroid.capcraft.debug`,
 version `0.0.4-beta` (code 401). `Encoders` and `KeyframeDiamond` were both found in the dex, so the
 work described above is genuinely inside the artifact rather than merely in the tree.
+
+### Test status at `220093d`
+
+`cargo test` reports 151 passed, 1 failed, 2 ignored and "4 targets failed". That is **identical to
+the baseline at `2af377a`**, which also reported 151 / 1 / 2 and 4 targets - the one named failure is
+`decode::tests::a_webm_alpha_layer_survives_the_decoder`, which already failed there. The count matters
+more than the absent name, because the annotation is cut at 900 characters and only ever shows the tail
+of the list.
+
+The app's own unit tests, run locally through `scripts/kotlin-tests.sh`, are `OK (20 tests)`: the eight
+save-state and close/delete tests, seven for keyframe navigation, and five for which knobs the effect
+panel offers. CI's `./gradlew testDebugUnitTest` is the same set with the real classpath.
 
 **Not verified, and not claimed:** this APK has never been installed or run on a device or emulator
 here. Everything in this document that would need a phone - frame rates, the proxy speed-up, memory,
