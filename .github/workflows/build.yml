@@ -225,9 +225,21 @@ jobs:
           # were refused with 'failed to push some refs'.
           APK_PUBLISH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Wrapped so a failure names its cause: the step is allowed to fail, and a
-          # silent failure here costs a whole build to discover.
-          src/scripts/ci-annotate.sh "publish APK" \
-            src/scripts/publish-apk.sh dist/*.apk dist/native-libraries.txt
-          echo "### Also on the \`apk-artifacts\` branch" >>"$GITHUB_STEP_SUMMARY"
+          # The APK is 61 MB and the contents API refuses a blob over ~35 MB (35 MB
+          # accepted, 45 MB refused: measured), and an APK does not compress. So it
+          # travels as parts with a manifest that carries the sha256 of the whole.
+          src/scripts/split_apk.py split dist/*.apk dist/apk-parts
+          src/scripts/publish-via-api.sh dist/apk-parts apk-artifacts \
+            "APK $(basename dist/*.apk) from $GITHUB_SHA"
+          {
+            echo "### Also on the \`apk-artifacts\` branch"
+            echo 'To reassemble without this run:'
+            echo '```'
+            echo 'git fetch origin apk-artifacts'
+            echo 'for f in $(git ls-tree -r --name-only FETCH_HEAD | grep apk-parts/); do'
+            echo '  mkdir -p parts && git show FETCH_HEAD:$f > parts/$(basename $f)'
+            echo 'done'
+            echo 'python3 src/scripts/split_apk.py join parts capcraft.apk'
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
           echo "\`git fetch origin apk-artifacts && git show FETCH_HEAD:apk/capcraft-*-arm64-debug.apk > capcraft.apk\`" >>"$GITHUB_STEP_SUMMARY" 
