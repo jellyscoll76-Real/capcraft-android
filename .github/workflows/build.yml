@@ -213,6 +213,11 @@ jobs:
       # itself is the deliverable and the artifact already has it.
       - name: Publish the APK to the apk-artifacts branch
         continue-on-error: true
+        env:
+          # `github.token` is available to every step, but only as a context - it is not
+          # exported as an environment variable, and without this the push had no
+          # credentials and died with git's exit 128 (run 47990482260).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           src/scripts/publish-apk.sh dist/*.apk dist/native-libraries.txt
           echo "### Also on the \`apk-artifacts\` branch" >>"$GITHUB_STEP_SUMMARY"
