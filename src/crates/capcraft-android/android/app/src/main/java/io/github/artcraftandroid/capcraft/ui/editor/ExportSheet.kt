@@ -37,6 +37,7 @@ import io.github.artcraftandroid.capcraft.core.exportSize
 import io.github.artcraftandroid.capcraft.core.suggestedBitrateKbps
 import io.github.artcraftandroid.capcraft.ui.Glyph
 import io.github.artcraftandroid.capcraft.ui.MaterialIcons
+import io.github.artcraftandroid.capcraft.engine.Encoders
 import io.github.artcraftandroid.capcraft.ui.Palette
 import io.github.artcraftandroid.capcraft.ui.Type
 import io.github.artcraftandroid.capcraft.ui.editor.panels.Tabs
@@ -130,10 +131,46 @@ fun ExportSheet(vm: EditorViewModel, onExport: () -> Unit) {
                 )
                 return@Column
             }
-            val res = exportResolutionOf(vm)
+            // What this phone can actually encode, asked once. A device with no
+            // 4K encoder used to be offered 4K anyway and quietly fell back to
+            // software, which can be slower than real time by an order of
+            // magnitude - so the top stop is closed rather than promised.
+            val reach = remember(vm.exportFps) { Encoders.reach(fps = vm.exportFps) }
+            val ceiling = when {
+                reach.uhd -> RESOLUTIONS.size - 1
+                reach.twoK -> RESOLUTIONS.indexOf(1440)
+                reach.fullHd -> RESOLUTIONS.indexOf(1080)
+                // Unknown: offer everything and say so, rather than hide
+                // sizes a device might encode perfectly well.
+                else -> RESOLUTIONS.size - 1
+            }
+            val res = exportResolutionOf(vm).let { wanted ->
+                val over = RESOLUTIONS.indexOf(wanted) > ceiling
+                if (over) RESOLUTIONS[ceiling] else wanted
+            }
             val r = RESOLUTIONS.indexOf(res).coerceAtLeast(0)
             SettingSlider("Resolution", RESOLUTION_HINTS[r], RESOLUTION_LABELS, r.toFloat()) {
-                vm.exportResolution = RESOLUTIONS[it.roundToInt().coerceIn(0, RESOLUTIONS.size - 1)]
+                val picked = it.roundToInt().coerceIn(0, RESOLUTIONS.size - 1)
+                // The slider's own stops stay drawn, but a stop this device
+                // cannot encode snaps back to the nearest one it can.
+                vm.exportResolution = RESOLUTIONS[minOf(picked, ceiling)]
+                if (picked > ceiling) vm.message = "This device cannot encode a frame that large"
+            }
+            // Said plainly rather than hidden: a software 4K encode is real, and
+            // it can take an hour where silicon takes minutes. Unknown is its own
+            // message - a device that would not list its codecs has not told us
+            // the ladder is safe, and silence would read as a promise.
+            val caveat = when (reach.hardware) {
+                false -> "Encoding runs on the CPU on this device: the export will take longer."
+                null -> "This device did not report its encoders, so large sizes may be slow."
+                true -> null
+            }
+            if (caveat != null) {
+                Text(
+                    caveat,
+                    style = Type.Small.copy(fontSize = 12.sp, color = Palette.TextSecondary),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
             }
             if (vm.exportPhoto) {
                 Divider()

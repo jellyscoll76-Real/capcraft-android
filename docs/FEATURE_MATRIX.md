@@ -32,8 +32,23 @@ Two rules, carried from the audit:
 
 **Standing caveat, stated once and never softened:** this branch has **never been installed or run
 on a physical device or emulator** in this environment. There is no Android performance number, no
-real-device test result, and no hands-on CapCut comparison behind anything below. Rust tests run in
-CI (`cargo test --workspace`); the Android app does not compile or run here.
+real-device test result, and no hands-on CapCut comparison behind anything below.
+
+What *is* verified, and how:
+
+- `cargo test --workspace` runs in CI. At `10b149c` it reports **151 passed, 1 failed, 2 ignored**
+  for `concat-media` and **4 failing targets** in total - the same count as the pre-change baseline
+  `2af377a`, so this work added no failing target. The named failure,
+  `decode::tests::a_webm_alpha_layer_survives_the_decoder`, predates this work (it also failed at
+  `e2fc411`). The other three targets are cut from the API's 900-character annotation limit and are
+  not individually named here rather than guessed at.
+- The **arm64 debug APK builds successfully** in CI at every commit since `0fdba5b`, which means the
+  Rust FFI, the Kotlin ViewModel, the panels and the new `Encoders` object all compile.
+- `capcraft-android` is **excluded** from `cargo test` (a known protobuf duplicate-symbol clash with
+  `concat-speech`, documented in `build.yml`), so the bridge crate's own host tests - including
+  anything touching `proxies` or `ParamInfo` - **do not run in CI**. The proxy change is therefore
+  verified by the compiler and by the `concat-host` proxy tests it calls, not by a test of the call
+  site.
 
 ---
 
@@ -169,7 +184,7 @@ No cloud endpoints are hardcoded; models are downloaded separately and are **not
 | Importable LUTs | Working |
 | Install/organise/search/preview/remove packs | Partial — search exists; pack install **Remaining** |
 | MP4+, resolution, fps, bitrate, codec, audio, hardware encoding | Working |
-| Capability-gated settings (query the device) | **Remaining** — audit F-05, fixed ladders |
+| Capability-gated settings (query the device) | **Implemented 2026-12-08** — audit F-05. `engine/Encoders.kt` walks `MediaCodecList` for encoder (not decoder) capabilities and reports the largest short side, whether 60 fps is accepted at 1080, and whether the answer came from silicon. The export sheet closes the resolution stops this device cannot encode, snaps a too-large choice down, and says plainly when encoding will be software or when the device reported nothing. Unverified on hardware: the logic compiles against the SDK's own signatures, no phone has run it. |
 | HDR export | **Remaining** (SDR today) |
 | 4K/60 where supported | Working where the device allows; unverified |
 | Progress, cancel, failure recovery, integrity check | Working |
@@ -187,7 +202,8 @@ No cloud endpoints are hardcoded; models are downloaded separately and are **not
    performance change is unproven.
 2. **Keyframe panel**: a key row, prev/next key, draggable keys, per-param runs, bezier ease editor.
 3. **Keyframe transitions** and **mask** parameters (same model, more diamonds).
-4. **Export capability gating** (audit F-05) — query `MediaCodec` and disable unsupported settings.
+4. ~~**Export capability gating** (audit F-05)~~ — **done for resolution**, see §7. Frame rate
+   gating and codec choice (HEVC, 10-bit, HDR) are still hardcoded and remain.
 5. **UI save-error surfacing** (audit F-01/F-02/F-03) — the most serious correctness risk.
 6. **Preview readback removal** / adaptive preview quality / instrumentation (strategy P-3, the
    instrumentation the mission asks for).
