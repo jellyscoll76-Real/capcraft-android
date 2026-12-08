@@ -219,10 +219,11 @@ jobs:
       - name: Publish the APK to the apk-artifacts branch
         continue-on-error: true
         env:
-          # `github.token` is available to every step, but only as a context - it is not
-          # exported as an environment variable, and without this the push had no
-          # credentials and died with git's exit 128 (run 47990482260).
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # NOT called GITHUB_TOKEN: names beginning GITHUB_ are reserved and the platform
+          # silently refuses to define them, so the variable arrived empty and every push
+          # was anonymous. That, not the credentials in .git/config, is why five pushes
+          # were refused with 'failed to push some refs'.
+          APK_PUBLISH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Wrapped so a failure names its cause: the step is allowed to fail, and a
           # silent failure here costs a whole build to discover.

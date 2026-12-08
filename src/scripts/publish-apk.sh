@@ -75,8 +75,9 @@ echo "  commit $commit, tree $tree"
 # `checkout` leaves the token in the remote URL, so pushing needs no credentials
 # here. An explicit token is preferred when one is supplied.
 remote=https://github.com/$repo.git
-if [ -n "${GITHUB_TOKEN:-}" ]; then
-  remote="https://x-access-token:$GITHUB_TOKEN@github.com/$repo.git"
+token=${APK_PUBLISH_TOKEN:-}
+if [ -n "$token" ]; then
+  remote="https://x-access-token:$token@github.com/$repo.git"
 fi
 # git's 'failed to push some refs' on its own says nothing. Print what git is
 # configured with first: most refusals here are a credential belonging to the
@@ -90,7 +91,7 @@ echo '```'
 echo "remote: $(echo "$remote" | sed -E 's#//[^@]*@#//***@#')"
 echo "extraheader: $(git config --global --get-all http.extraheader 2>/dev/null | sed -E 's/(AUTHORIZATION:).*/\1 ***/' | head -2)"
 echo "url.insteadOf: $(git config --global --get-regexp 'url\..*insteadof' 2>/dev/null | head -2)"
-echo "token present: $([ -n "${GITHUB_TOKEN:-}" ] && echo yes || echo no), length ${#GITHUB_TOKEN}"
+echo "token present: $([ -n "$token" ] && echo yes || echo no), length ${#token}"
 } >>"$diag"
 
 echo "--- what the remote line looks like (token redacted) ---"
