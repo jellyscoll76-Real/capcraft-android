@@ -1135,10 +1135,10 @@ mod tests {
             // `enum` needs its values, and a curve is not animatable, so only
             // the scalar spellings are round-tripped through a manifest.
             if !matches!(kind, ParamType::Enum | ParamType::Curve) {
-                let source = GOOD.replace(
-                    "unit = \"px\"",
-                    &format!("type = \"{written}\"\n        max = 1"),
-                );
+                // `GOOD` already sets `max`, so a second one would be a TOML
+                // duplicate-key error rather than a test of the type name: the
+                // substitution adds the spelling and nothing else.
+                let source = GOOD.replace("unit = \"px\"", &format!("type = \"{written}\""));
                 let manifest = Manifest::parse(&source)
                     .unwrap_or_else(|error| panic!("`type = {written}` should parse: {error}"));
                 assert_eq!(
