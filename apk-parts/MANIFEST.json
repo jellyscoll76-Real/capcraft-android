@@ -1,0 +1,32 @@
+{
+  "apk": "capcraft-c77e6c4-arm64-debug.apk",
+  "bytes": 146288289,
+  "sha256": "276c9458504fcb6f7d600d5ab2213d7e9ddeec58b5f7a0fad2d94305131c68bb",
+  "parts": [
+    {
+      "file": "0000.part",
+      "bytes": 31457280,
+      "sha256": "21e6e85f473ad065cff3a0ceb45181a94e552618773cfb628ad0e8c424ccbbf5"
+    },
+    {
+      "file": "0001.part",
+      "bytes": 31457280,
+      "sha256": "ed6b32adc3d19f8bbacad89182e68b9b53d574fc31ff159a8de9577d73b4ff96"
+    },
+    {
+      "file": "0002.part",
+      "bytes": 31457280,
+      "sha256": "d1ebecc1d38b7af73c10932a4df4515a42af4c53eced1b20da2946a5bc6949f4"
+    },
+    {
+      "file": "0003.part",
+      "bytes": 31457280,
+      "sha256": "b06c35aac391be6ad5b0b000aa4afde7b47a2cd40cc83cce4ecaeed9d3ac1cdd"
+    },
+    {
+      "file": "0004.part",
+      "bytes": 20459169,
+      "sha256": "3c971171543951132136157f6e6ba7bd25cb9fc6d3ef1ab41e0871f3f8dfbb96"
+    }
+  ]
+}
